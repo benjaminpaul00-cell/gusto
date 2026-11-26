@@ -10,7 +10,7 @@ import { Button } from "../src/components/ui";
 import { StoreLogo } from "../src/stores";
 import { font, money, r, radius, space, useTheme } from "../src/theme";
 
-const API = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/$/, "");
+const API = (process.env.EXPO_PUBLIC_API_URL?.trim() || "https://api.mongusto.ca").replace(/\/$/, "");
 const IDEAS = ["lait", "œufs", "beurre", "poitrine de poulet", "bœuf haché", "pommes de terre", "fromage cheddar", "bananes"];
 
 interface Offer { store: StoreId; label: string; product: string; size: string; price: number; unitPrice: number; unitLabel: string; discounted: boolean; updatedAt: number; regularPrice: number | null; deal: "vrai" | "plancher" | "faux" | null }
@@ -31,12 +31,15 @@ export default function Prix() {
     setQ(v);
     setBusy(true);
     try {
-      const r = await fetch(`${API}/api/prix-ingredient?q=${encodeURIComponent(v)}`);
-      setRes((await r.json()) as Result);
+      const response = await fetch(`${API}/api/prix-ingredient?q=${encodeURIComponent(v)}`);
+      const body = await response.json() as Result;
+      if (!body || typeof body.ok !== "boolean") throw new Error("Réponse API invalide");
+      setRes(body);
     } catch {
-      setRes({ ok: false, message: "Connexion impossible pour l’instant. Réessaie dans un moment." });
+      setRes({ ok: false, message: "Impossible de joindre le service des prix. Réessaie dans un moment." });
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   const offers = res?.offers ?? [];
