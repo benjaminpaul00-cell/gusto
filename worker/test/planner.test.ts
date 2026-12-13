@@ -206,6 +206,12 @@ function editOf(p: Menu, meal: MealId, week?: number, day?: number): PlanEdit {
 for (const name of ["Gruau au poulet", "Smoothie", "Pouding de chia", "Yogourt avec granola"]) {
   assert.equal(breakfastKind({ name, ingredients: [{ name: "poulet" }] }), "incompatible");
 }
+for (const name of ["Crêpes chinoises aux légumes", "Œufs à la libanaise", "Riz aux œufs", "Omelette marocaine"]) {
+  assert.equal(breakfastKind({ name, ingredients: [] }), "international");
+}
+for (const name of ["Œufs au jambon", "Omelette au bacon"]) {
+  assert.equal(breakfastKind({ name, ingredients: [{ name: "bacon" }] }), "traditional");
+}
 const menu = success(planMenu(request, bank, noImage));
 for (const breakfast of [undefined, "traditional", "international", "mixed"] as const) {
   const p = success(planMenu({ ...request, breakfast, meals: ["dejeuner"], diets: breakfast ? ["vegetarien"] : [] }, bank, noImage));

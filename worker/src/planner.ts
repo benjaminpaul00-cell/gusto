@@ -4,7 +4,7 @@
 import { ingredientKey, isFree, normalize } from "./epiceries";
 import { macroDistance, macroPlan, portionFor } from "./macros";
 import { COMPLEMENTS, dayTotals, solveDay, type Complement } from "./macroSolve";
-import { breakfastKind } from "./breakfast";
+import { breakfastKind, breakfastFamily } from "./breakfast";
 import { hasMeat } from "./meat";
 import { MEAL_SHARE as MEAL_SHARE_OF } from "../../shared/options";
 import {
@@ -472,6 +472,9 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
       const all = [...byCuisine.keys()];
       const chosen = all.filter((c) => (req.cuisines as readonly string[]).includes(c));
       const cuisines = chosen.length ? chosen : all;
+      const familyCount = new Map<string, number>();
+      const family = (r: Resolved) => breakfastFamily(r.recipe.name) ?? "";
+      const frequency = (r: Resolved) => familyCount.get(family(r)) ?? 0;
       let prev: string | null = null;
       const weekCount = new Map<string, number>();
       for (let d = 1; d <= 7; d++) {
@@ -505,7 +508,8 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         const traditional = meal === "dejeuner" && (mixed ? kind : breakfast) === "traditional";
         const meatless = traditional ? choices.filter(r => !(r.recipe.meat ?? hasMeat(r.recipe.ingredients))) : [];
         const pick =
-          leastUsed(meatless).find(fits) ?? leastUsed(list).find(fits) ?? leastUsed(choices).find(fits) ?? leastUsed(choices).find((r) => dish(r) !== prev) ?? list[0];
+          leastUsed(meatless).sort((a, b) => frequency(a) - frequency(b)).find(fits) ?? leastUsed(list).find(fits) ?? leastUsed(choices).find(fits) ?? leastUsed(choices).find((r) => dish(r) !== prev) ?? list[0];
+        if (traditional) familyCount.set(family(pick), frequency(pick) + 1);
         useCount.set(dish(pick), (useCount.get(dish(pick)) ?? 0) + 1);
         weekCount.set(dish(pick), inWeek(pick) + 1);
         prev = dish(pick);

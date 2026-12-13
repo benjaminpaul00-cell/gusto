@@ -2,7 +2,7 @@
 // Chaque exécution traite des tâches dans la limite de sous-requêtes (JOB_BUDGET : 40 au forfait gratuit, plus au forfait payant)
 // et s'arrête après 8 minutes pour ne jamais chevaucher le passage suivant (toutes les 10 minutes).
 
-import { breakfastKind } from "./breakfast";
+import { breakfastFamilies, breakfastFamily, breakfastKind } from "./breakfast";
 import { hasMeat } from "./meat";
 import { CUISINES, DIETS, MEALS, type Unit } from "../../shared/options";
 import { AllProvidersFailed, generateImage, generateJson, imagePrompt } from "./ai";
@@ -86,12 +86,17 @@ export async function replenishBreakfasts(env: Env) {
   const rows = await env.DB.prepare("SELECT name, ingredients FROM recipes WHERE meal = 'dejeuner' AND status = 'active'")
     .all<{ name: string; ingredients: string }>();
   const names = new Set<string>();
+  const covered = new Set<string>();
   for (const row of rows.results) {
     const ingredients = JSON.parse(row.ingredients);
-    if (!hasMeat(ingredients) && breakfastKind({ name: row.name, ingredients }) === "traditional") names.add(canon(row.name));
+    if (!hasMeat(ingredients) && breakfastKind({ name: row.name, ingredients }) === "traditional") {
+      names.add(canon(row.name));
+      covered.add(breakfastFamily(row.name)!);
+    }
   }
-  if (names.size >= 14) return;
-  const payload = JSON.stringify({ cuisine: "quebecoise", meal: "dejeuner", count: Math.min(4, 14 - names.size), traditional: true });
+  const missing = breakfastFamilies.filter(f => !covered.has(f)).slice(0, 4);
+  if (names.size >= 14 && !missing.length) return;
+  const payload = JSON.stringify({ cuisine: "quebecoise", meal: "dejeuner", count: missing.length || Math.min(4, 14 - names.size), traditional: true, missing });
   const time = now();
   await env.DB.prepare(`INSERT INTO jobs (kind, payload, run_after, created_at)
     SELECT 'gen_recipes', ?, ?, ? WHERE NOT EXISTS (
@@ -99,7 +104,7 @@ export async function replenishBreakfasts(env: Env) {
       AND (status = 'queued' OR created_at > ?))`).bind(payload, time, time, time - 86400000).run();
 }
 
-async function genRecipes(env: Env, job: { cuisine: string; meal: string; count: number; traditional?: boolean }) {
+async function genRecipes(env: Env, job: { cuisine: string; meal: string; count: number; traditional?: boolean; missing?: string[] }) {
   const p = { ...job, count: Math.min(job.count, RECIPES_PER_CALL) };
   // Noms déjà utilisés pour cette cuisine, tous repas confondus, pour éviter les doublons
   const existing = await env.DB.prepare("SELECT name FROM recipes WHERE cuisine = ?").bind(p.cuisine).all<{ name: string }>();
@@ -109,6 +114,7 @@ async function genRecipes(env: Env, job: { cuisine: string; meal: string; count:
 Crée ${p.count} recettes de cuisine ${label(CUISINES, p.cuisine)}${CUISINE_HINT[p.cuisine] ? ` (${CUISINE_HINT[p.cuisine]})` : ""} pour le ${MEAL_HINT[p.meal] ?? p.meal}.
 ${p.meal === "dejeuner" ? "La viande est facultative. Préserve les traditions du matin de cette cuisine. Jamais de volaille, viande ou poisson dans un gruau, yogourt ou smoothie." : ""}
 ${p.traditional ? "Uniquement des déjeuners classiques sans viande, volaille, poisson ni fruits de mer. Varie les familles et nomme-les dans le titre : gruaux aux fruits, smoothies protéinés complets, yogourts aux fruits et granola, œufs, omelettes, rôties, crêpes, gaufres, muffins, bagels, céréales, poudings de chia." : ""}
+${p.missing?.length ? "Priorité absolue, une recette pour chacune de ces familles manquantes : " + p.missing.join(", ") : ""}
 Niveau attendu : qualité restaurant, inspirée des plats emblématiques et des techniques des chefs les plus réputés de cette cuisine
 (assaisonnement juste, cuissons précises, textures et garnitures soignées, une touche qui fait la différence),
 mais réalisable à la maison avec un budget familial. Écris tout dans tes propres mots.
