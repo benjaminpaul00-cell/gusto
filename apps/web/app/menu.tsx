@@ -7,7 +7,7 @@ import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "r
 import { DatePicker, longDate } from "../src/components/DatePicker";
 import { Screen } from "../src/components/Screen";
 import { Button, IconBadge } from "../src/components/ui";
-import { CUISINES, MEALS, STORES, type MealId, type ListItem, type PlanResponse, type RecipeView } from "../../../shared/options";
+import { CUISINES, MEALS, STORES, type AlternativesResponse, type PlanEdit, type MealId, type ListItem, type PlanResponse, type RecipeView } from "../../../shared/options";
 import { AdSlot } from "../src/components/AdSlot";
 import { AddedGroceries, AddedRecipes, useAdditions } from "../src/components/Additions";
 import { Chip } from "../src/components/Chip";
@@ -17,12 +17,13 @@ import { buildPdfHtml } from "../src/export/html";
 import { buildIcs } from "../src/export/ics";
 import { exportPdf } from "../src/export/pdf";
 import { saveFile } from "../src/export/save";
-import { requestPlan } from "../src/api";
+import { requestAlternatives, requestPlan } from "../src/api";
 import { loadPlan, savePlan } from "../src/storage";
 import { font, money, r as rsp, radius, space, useTheme, type Theme } from "../src/theme";
 import { dealText } from "../src/deal";
 import { NutritionPanel } from "../src/components/NutritionPanel";
 
+type Choice = Extract<AlternativesResponse, { ok: true }>["options"][number];
 type Plan = Extract<PlanResponse, { ok: true }>;
 const DAYS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 const label = (list: readonly { id: string; label: string }[], id: string) => list.find((x) => x.id === id)?.label ?? id;
@@ -53,26 +54,36 @@ function Menu() {
   const additions = useAdditions();
   const [allWeeks, setAllWeeks] = useState(false);
   const [busy, setBusy] = useState("");
-  const [feedback, setFeedback] = useState<{ key: string; text: string; reserve?: boolean }>({ key: "", text: "" });
+  const [picker, setPicker] = useState<{ meal: MealId; day: number; current: RecipeView; options: Choice[] } | null>(null);
+  const [feedback, setFeedback] = useState<{ key: string; text: string }>({ key: "", text: "" });
   const editing = useRef(false);
 
-  async function change(meal: MealId, day?: number, useReserve = false) {
+  async function change(meal: MealId, day?: number, choice?: Choice) {
     if (!plan || editing.current) return;
     editing.current = true;
     const key = day ? `${week}/${day}/${meal}` : meal;
     setBusy(key);
     setFeedback({ key, text: "" });
     try {
-      const result = await requestPlan(plan.request, {
+      const edit: PlanEdit = {
         meal, week: day || !allWeeks ? week : undefined, day,
-        recent: day ? plan.replacementHistory?.[key] : undefined, useReserve,
+        recent: day ? plan.replacementHistory?.[key] : undefined,
         pantryOwned: plan.weeks[0].pantryIncluded === false,
         slots: plan.weeks.flatMap(w => w.days.flatMap(d => d.meals.map(m => ({
           ...m, week: w.week, day: d.day, portion: plan.recipes[m.recipeId].portion,
         })))),
-      });
+      };
+      if (day && !choice) {
+        const slot = edit.slots.find(m => m.week === week && m.day === day && m.meal === meal);
+        if (!slot) return;
+        const response = await requestAlternatives(plan.request, edit);
+        if (!response.ok) setFeedback({ key, text: response.message });
+        else setPicker({ meal, day, current: plan.recipes[slot.recipeId], options: response.options });
+        return;
+      }
+      const result = choice ? choice.plan : await requestPlan(plan.request, edit);
       if (!result.ok) {
-        setFeedback({ key, text: result.message, reserve: result.canUseReserve });
+        setFeedback({ key, text: result.message });
         return;
       }
       const history = { ...plan.replacementHistory };
@@ -81,7 +92,7 @@ function Menu() {
         const selected = (p: Plan) => p.weeks[week - 1].days.find(d => d.day === day)?.meals.find(m => m.meal === meal);
         const before = selected(plan);
         const after = selected(result);
-        if (!before || !after || before.recipeId === after.recipeId || !result.recipes[after.recipeId]) {
+        if (!before || !after || before.recipeId === after.recipeId || after.recipeId !== choice?.recipeId || !result.recipes[after.recipeId]) {
           setFeedback({ key, text: "La recette n’a pas changé. Ton menu est conservé." });
           return;
         }
@@ -101,6 +112,7 @@ function Menu() {
     } catch {
       setFeedback({ key, text: "Enregistrement impossible. Ton menu est conservé." });
     } finally {
+      if (choice) setPicker(null);
       editing.current = false;
       setBusy("");
     }
@@ -116,9 +128,6 @@ function Menu() {
         {feedback.key === key && feedback.text ? (
           <View style={{ gap: space(2), padding: space(3), backgroundColor: t.surfaceAlt, borderRadius: radius.md }}>
             <Text accessibilityRole="alert" style={[s.cardMeta, { color: t.ink }]}>{feedback.text}</Text>
-            {feedback.reserve && day ? (
-              <Button size="sm" variant="accent" label="Utiliser la marge de 5 %" disabled={!!busy} onPress={() => change(meal, day, true)} />
-            ) : null}
           </View>
         ) : null}
       </View>
@@ -195,7 +204,7 @@ function Menu() {
 
           {plan.weeks.length > 1 ? (
             <View style={[s.chips, { marginBottom: space(5) }]}>
-              {plan.weeks.map((x) => <Chip key={x.week} radio label={`Semaine ${x.week}`} selected={week === x.week} onPress={() => setWeek(x.week)} />)}
+              {plan.weeks.map((x) => <Chip key={x.week} radio label={`Semaine ${x.week}`} selected={week === x.week} onPress={() => !editing.current && setWeek(x.week)} />)}
             </View>
           ) : null}
 
@@ -267,6 +276,44 @@ function Menu() {
         </View>
       </Screen>
 
+      {picker && (
+        <Modal visible animationType="fade" transparent onRequestClose={() => !busy && setPicker(null)}>
+          <View style={s.sheetWrap}>
+            <View style={s.sheet}>
+              <View style={{ padding: space(4), gap: space(1) }}>
+                <Text style={s.cardMeal}>{DAYS[picker.day - 1]} · {label(MEALS, picker.meal)}</Text>
+                <Text style={[s.h3, { marginTop: 0 }]}>Choisir une autre recette</Text>
+                <Text style={s.note}>À remplacer · {picker.current.name}</Text>
+                <Text style={s.cardMeta}>Total actuel de {money(plan.total)} sur {money(plan.request.budget)}</Text>
+              </View>
+              <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space(4), gap: space(4), paddingBottom: space(4) }}>
+                {picker.options.map(option => {
+                  const r = option.plan.recipes[option.recipeId];
+                  return (
+                    <View key={r.id} style={[s.card, { flexDirection: "column", alignItems: "stretch", gap: space(3), paddingRight: space(3) }]}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+                        <Dish r={r} size={66} s={s} t={t} />
+                        <View style={{ flex: 1, gap: space(1) }}>
+                          <Text style={[s.cardTitle, { fontSize: 17, lineHeight: 22 }]}>{r.name}</Text>
+                          <Text style={s.cardMeta}>{money(r.costPerPortion)} par portion · {Math.round(r.kcal * (r.portion ?? 1))} kcal</Text>
+                        </View>
+                      </View>
+                      <Text style={[s.cardMeta, { color: t.ink, fontFamily: font.bold }]}>Nouveau total de {money(option.plan.total)}</Text>
+                      {option.usesReserve && <Text style={s.cardMeta}>Ce choix utilise la marge de sécurité de 5 % et respecte ton budget.</Text>}
+                      <Button full size="sm" label={option.usesReserve ? "Choisir avec la marge" : "Choisir cette recette"}
+                        a11y={`Choisir ${r.name}${option.usesReserve ? " avec la marge" : ""}`} disabled={!!busy}
+                        onPress={() => change(picker.meal, picker.day, option)} />
+                    </View>
+                  );
+                })}
+              </ScrollView>
+              <View style={{ padding: space(3) }}>
+                <Button full size="sm" variant="secondary" label="Garder ma recette" disabled={!!busy} onPress={() => setPicker(null)} />
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
       <RecipeSheet r={open} onClose={() => setOpen(null)} s={s} t={t} />
       <ExportSheet mode={exporting} plan={plan} onClose={() => setExporting(null)} s={s} t={t} />
     </View>

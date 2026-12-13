@@ -249,3 +249,7 @@ export type PlanResponse =
       minBudget?: number;
       canUseReserve?: boolean;
     };
+
+export type AlternativesResponse =
+  | { ok: true; options: { plan: Extract<PlanResponse, { ok: true }>; recipeId: string; usesReserve: boolean }[] }
+  | Extract<PlanResponse, { ok: false }>;

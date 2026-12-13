@@ -15,6 +15,7 @@ import {
   type ListItem,
   type MealId,
   type Nutrition,
+  type AlternativesResponse,
   type PlanEdit,
   type PlanRequest,
   type PlanResponse,
@@ -332,7 +333,34 @@ export function planMenuChecked(req: PlanRequest, data: PlannerData, imageUrl: (
   return { ...res, minBudget: m, message: res.message.replace(`${res.minBudget} $`, `${m} $`) };
 }
 
-export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: PlannerRecipe) => string | null, edit?: PlanEdit): PlanResponse {
+/** Prévisualisations complètes et indépendantes. Le client ne conserve que le choix confirmé. */
+export function replacementOptions(req: PlanRequest, data: PlannerData, image: (r: PlannerRecipe) => string | null, edit: PlanEdit): AlternativesResponse {
+  if (!edit?.day || !edit.week) return { ok: false, reason: "invalid", message: "Sélectionne un repas précis." };
+  const options: Extract<AlternativesResponse, { ok: true }>["options"] = [];
+  const tried = new Set<string>();
+  let failure: Extract<PlanResponse, { ok: false }> | undefined;
+  // Limiter les résolutions de macros sur le Worker. Un essai rejeté ne masque
+  // pas les autres recettes qui pourraient satisfaire les objectifs.
+  for (let attempt = 0; attempt < 6 && options.length < 4; attempt++) {
+    const count = tried.size;
+    const result = planMenu(req, data, image, { ...edit, useReserve: true }, tried);
+    if (!result.ok) {
+      failure ??= result;
+      if (count === tried.size || result.reason !== "not_enough_recipes") break;
+      continue;
+    }
+    const slot = result.weeks[edit.week - 1].days[edit.day - 1].meals.find(m => m.meal === edit.meal)!;
+    const usual = round2(req.budget * BUDGET_SAFETY);
+    const usesReserve = result.total > usual;
+    if (!usesReserve) result.target = usual;
+    options.push({ plan: result, recipeId: slot.recipeId, usesReserve });
+  }
+  if (!options.length) return failure!;
+  options.sort((a, b) => Number(a.usesReserve) - Number(b.usesReserve));
+  return { ok: true, options };
+}
+
+export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: PlannerRecipe) => string | null, edit?: PlanEdit, tried?: Set<string>): PlanResponse {
   // Diète par macros : toujours pour 1 personne, avec déjeuner, dîner et souper (toute la journée est planifiée)
   const req: PlanRequest = reqIn?.macros ? { ...reqIn, people: 1, meals: ["dejeuner", "diner", "souper"] } : reqIn;
   const invalid = validateRequest(req);
@@ -496,7 +524,7 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         const mixed = meal === "dejeuner" && breakfast === "mixed";
         const kind = d % 2 ? "traditional" : "international";
         const oldDish = prior && normalize(prior.name);
-        const allowed = (r: Resolved) => (!prior || (r.recipe.id !== prior.id && dish(r) !== oldDish)) &&
+        const allowed = (r: Resolved) => !tried?.has(dish(r)) && (!prior || (r.recipe.id !== prior.id && dish(r) !== oldDish)) &&
           (!mixed || kinds.get(r.recipe.id) === kind);
         const choices = prior || mixed ? pool.filter(allowed) : pool;
         if (!choices.length) return unavailable;
@@ -618,6 +646,7 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         : `Aucune autre recette trouvée dans ton budget de ${dollars(req.budget)}. Ton menu est conservé.` };
     }
   }
+  if (tried) tried.add(dish(slots.find(s => !s.lockedId)!.r));
   // maxPerWeek = nombre maximal de fois le même plat dans une semaine
   const reduce = (maxPerWeek: number) => {
     for (let round = 0; round < 12 && total > goalT; round++) {
