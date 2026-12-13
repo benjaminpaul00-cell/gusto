@@ -182,7 +182,7 @@ console.log("Tests de base réussis.");
 import type { MealId, PlanEdit, PlanResponse } from "../../shared/options";
 import { requestPlan } from "../../apps/web/src/api";
 import { buildIcs } from "../../apps/web/src/export/ics";
-import { breakfastKind } from "../src/breakfast";
+import { breakfastFamily, breakfastKind } from "../src/breakfast";
 
 type Menu = Extract<PlanResponse, { ok: true }>;
 const noImage = () => null;
@@ -432,9 +432,11 @@ import { BREAKFAST_CATEGORIES, type BreakfastCategory } from "../../shared/optio
   }
   console.log("✔ six smoothies gourmands, protéinés ou sans lactose et sans gluten selon le profil");
   const pancakes = { ...edit, category: "crepes" as const };
-  const blocked = replacementOptions(strict, expanded, noImage, pancakes);
+  const normalCrepes = { ...expanded, recipes: expanded.recipes.filter(r =>
+    !matchesCategory(r, "crepes") || !r.styles.includes("gourmand")) };
+  const blocked = replacementOptions(strict, normalCrepes, noImage, pancakes);
   assert.ok(!blocked.ok && blocked.canTryOtherStyles && blocked.message.includes("Gourmand"));
-  const retry = replacementOptions(strict, expanded, noImage, { ...pancakes, otherStyles: true });
+  const retry = replacementOptions(strict, normalCrepes, noImage, { ...pancakes, otherStyles: true });
   assert.ok(retry.ok && retry.options.length === 6);
   assert.deepEqual(retry.options[0].plan.request.styles, strict.styles);
   const restricted = replacementOptions(saved.request, expanded, noImage, { ...target, category: "crepes", otherStyles: true });
@@ -442,4 +444,44 @@ import { BREAKFAST_CATEGORIES, type BreakfastCategory } from "../../shared/optio
   const expensive = replacementOptions({ ...strict, budget: 1 }, expanded, noImage, { ...pancakes, otherStyles: true });
   assert.ok(!expensive.ok && expensive.reason === "budget" && expensive.message.includes("de plus"));
   console.log("✔ autres genres sur demande seulement, restrictions et budget préservés, refus expliqués");
+}
+
+{
+  const expanded = { ...bank, recipes: [...bank.recipes, ...classics] };
+  const profile: PlanRequest = { ...request, weeks: 4, styles: ["gourmand"], budget: 4000 };
+  const varied = success(planMenu(profile, expanded, noImage));
+  const refresh = success(planMenu(profile, expanded, noImage, editOf(varied, "dejeuner", 2)));
+  for (const plan of [varied, refresh]) {
+    for (const week of plan.weeks) {
+      const families = week.days.map(d => breakfastFamily(plan.recipes[d.meals[0].recipeId].name));
+      assert.equal(new Set(families).size, 7, families.join(", "));
+      assert.ok(families.filter(f => f === "pain doré").length <= 1);
+    }
+    assert.ok(plan.total <= plan.target);
+  }
+  const locked = (p: Menu) => slotsOf(p).filter(s => s.week !== 2 || s.meal !== "dejeuner");
+  assert.deepEqual(locked(refresh), locked(varied));
+  const small = { ...bank, recipes: classics.filter(r => /^classique-(dore|gruau|gaufre)-/.test(r.id)) };
+  const limited = success(planMenu({ ...profile, meals: ["dejeuner"], weeks: 1 }, small, noImage));
+  const types = slotsOf(limited).map(s => breakfastFamily(limited.recipes[s.recipeId].name));
+  assert.equal(new Set(types).size, 3);
+  assert.ok(types.every((t, i) => !i || t !== types[i - 1]));
+  console.log("✔ sept familles par semaine sur quatre semaines, régénération ciblée et alternance en banque réduite");
+}
+
+{
+  // Les sept variantes de pain doré sont les moins chères. Les autres
+  // familles proposent chacune une version moins coûteuse que la première.
+  const options: PlannerRecipe[] = [];
+  for (const [title, ingredient] of [["Pain doré", "pain blanc"], ["Crêpes", "farine"], ["Gaufres", "farine"],
+    ["Gruau", "flocons d'avoine"], ["Smoothie", "lait"], ["Yogourt", "yogourt grec"], ["Rôties", "pain blanc"]]) {
+    for (let n = 0; n < (title === "Pain doré" ? 7 : 2); n++) {
+      const qty = title === "Pain doré" ? 40 : n ? 100 : 1000;
+      options.push({ ...R(title + " " + n, "quebecoise", [{ name: ingredient, unit: "g", qty }]), meal: "dejeuner", meat: false });
+    }
+  }
+  const tight = success(planMenu({ ...request, weeks: 1, meals: ["dejeuner"], budget: 11 }, { ...bank, recipes: options }, noImage));
+  assert.ok(tight.total <= tight.target);
+  assert.equal(new Set(slotsOf(tight).map(s => breakfastFamily(tight.recipes[s.recipeId].name))).size, 7);
+  console.log("✔ sept familles même après réduction du budget et regroupement des emballages");
 }

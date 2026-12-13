@@ -79,40 +79,41 @@ const toppings: [string, string, Amounts, string][] = [
 ];
 
 for (const [id, flavor, fruit, prep] of toppings) {
+  const gourmand = !!(fruit["sirop d'érable"] || fruit.miel);
   const serve = "Répartir la garniture sur le dessus et servir.";
   add("dore-" + id, "Pain doré " + flavor, { "pain blanc": 65, œuf: 1, lait: 40, beurre: 5, ...fruit }, [
     prep, "Battre les œufs et le lait dans une assiette creuse. Tremper les tranches de pain des deux côtés.",
     "Faire fondre le beurre à feu moyen. Dorer le pain 3 à 4 minutes par côté jusqu’à ce que le centre soit bien cuit.", serve,
-  ]);
+  ], gourmand);
   add("crepe-" + id, "Crêpes minces " + flavor, { farine: 50, œuf: 1, lait: 120, beurre: 5, ...fruit }, [
     prep, "Fouetter les œufs et le lait. Ajouter la farine graduellement et laisser reposer 10 minutes.",
     "Beurrer une poêle à feu moyen. Étaler une petite louche de pâte en couche mince. Cuire 1 à 2 minutes de chaque côté. Répéter avec le reste de la pâte.", serve,
-  ]);
+  ], gourmand);
   add("gaufre-" + id, "Gaufres " + flavor, { farine: 55, "poudre à pâte": 3, œuf: 1, lait: 75, beurre: 10, ...fruit }, [
     prep, "Préchauffer le gaufrier. Mélanger la farine et la poudre à pâte. Incorporer le lait, les œufs et le beurre fondu sans trop battre.",
     "Cuire la pâte par portions dans le gaufrier pendant 3 à 5 minutes, jusqu’à ce que les gaufres soient dorées et cuites au centre.", serve,
-  ]);
+  ], gourmand);
   add("smoothie-" + id, "Smoothie " + flavor, { "yogourt grec": 170, lait: 130, "flocons d'avoine": 25, ...fruit }, [
     prep, "Mixer le lait et les flocons d’avoine jusqu’à ce que les flocons soient finement broyés.",
     "Ajouter le yogourt et toute la garniture. Mélanger à haute vitesse jusqu’à consistance lisse et servir froid.",
-  ]);
+  ], gourmand);
   add("gruau-" + id, "Gruau crémeux " + flavor, { "flocons d'avoine": 50, lait: 220, ...fruit }, [
     prep, "Chauffer le lait à feu moyen jusqu’au premier frémissement. Ajouter les flocons d’avoine.",
     "Laisser mijoter à feu doux de 5 à 8 minutes en remuant souvent. Retirer du feu et laisser épaissir 2 minutes.", serve,
-  ]);
+  ], gourmand);
   add("yogourt-" + id, "Yogourt grec et avoine grillée " + flavor, { "yogourt grec": 250, "flocons d'avoine": 35, ...fruit }, [
     prep, "Griller les flocons d’avoine à sec dans une poêle à feu moyen pendant 3 à 5 minutes en remuant. Laisser refroidir.",
     "Répartir le yogourt dans des bols. Ajouter la garniture et parsemer d’avoine grillée au dernier moment.",
-  ]);
+  ], gourmand);
   add("rotie-" + id, "Rôties au yogourt " + flavor, { "pain blanc": 65, "yogourt grec": 100, ...fruit }, [
     prep, "Faire griller les tranches de pain jusqu’à ce qu’elles soient croustillantes. Laisser tiédir sur une grille.",
     "Tartiner les rôties de yogourt grec bien épais.", serve,
-  ]);
+  ], gourmand);
   add("muffin-" + id, "Muffins maison " + flavor, { farine: 65, "poudre à pâte": 3, œuf: 1, lait: 30, beurre: 12, ...fruit }, [
     prep, "Préchauffer le four à 190 °C. Chemiser des moules à muffins de caissettes en papier.",
     "Mélanger la farine avec la poudre à pâte. Dans un autre bol, fouetter les œufs, le lait et le beurre fondu. Incorporer aux ingrédients secs avec la garniture sans trop mélanger.",
     "Remplir les moules aux trois quarts. Cuire 20 à 25 minutes ou jusqu’à ce qu’un cure-dent inséré au centre ressorte propre. Laisser tiédir.",
-  ]);
+  ], gourmand);
 }
 
 const omelettes: [string, string, Amounts][] = [
@@ -134,7 +135,7 @@ for (const [id, flavor, filling] of omelettes) {
       : "Couper les légumes en petits morceaux. Les faire revenir dans l’huile à feu moyen de 4 à 6 minutes, jusqu’à évaporation du liquide.",
     "Verser les œufs battus et réduire le feu. Soulever délicatement les bords pour laisser passer les œufs encore liquides.",
     (cheese ? "Ajouter le cheddar. " : "") + "Couvrir et cuire jusqu’à ce que les œufs soient complètement pris au centre. Replier et servir.",
-  ]);
+  ], cheese);
 }
 
 // Plusieurs bases pour ne pas imposer trois emballages (lait, yogourt et
