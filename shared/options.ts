@@ -130,6 +130,8 @@ export const BREAKFASTS = [
 ] as const;
 
 export interface PlanEdit {
+  recent?: string[]; // recettes déjà écartées pour ce repas, de la plus ancienne à la plus récente
+  useReserve?: boolean; // seulement sur choix explicite pour un remplacement individuel
   meal: MealId;
   week?: number; // absent pour toutes les semaines
   day?: number;
@@ -236,6 +238,7 @@ export type PlanResponse =
       target: number;
       fullBudget?: number; // diète par macros : budget qu'il faudrait pour atteindre la cible à 100 %
       generatedAt: string;
+      replacementHistory?: Record<string, string[]>; // conservé localement, par semaine/jour/repas
       notices?: string[]; // ajustements expliqués à l'utilisateur (budget serré, recettes à venir…)
       nutrition?: Nutrition; // diète par macros
     }
@@ -244,4 +247,5 @@ export type PlanResponse =
       reason: "budget" | "not_enough_recipes" | "invalid" | "rate_limited";
       message: string;
       minBudget?: number;
+      canUseReserve?: boolean;
     };

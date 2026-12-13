@@ -338,7 +338,8 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   const invalid = validateRequest(req);
   if (invalid) return { ok: false, reason: "invalid", message: invalid };
 
-  const target = round2(req.budget * BUDGET_SAFETY);
+  const normalTarget = round2(req.budget * BUDGET_SAFETY);
+  const target = edit?.day && edit.useReserve === true ? req.budget : normalTarget;
   // Diète par macros : cible du jour, alcool compris (null = menu habituel)
   const mp = macroPlan(req.macros, req.habits);
   const invalidEdit = { ok: false, reason: "invalid", message: "Ce menu ne peut plus être recalculé avec les recettes et prix disponibles. Menu conservé." } as const;
@@ -444,7 +445,7 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         if (!notices.some((n) => n.startsWith("Pour varier"))) notices.push("Pour varier ton menu, nous avons ajouté quelques recettes d’autres cuisines, le temps que ta sélection s’enrichisse.");
       }
     }
-    if (meal === "dejeuner" && breakfast === "mixed" && new Set(pool.map(r => kinds.get(r.recipe.id))).size < 2)
+    if (!edit?.day && meal === "dejeuner" && breakfast === "mixed" && new Set(pool.map(r => kinds.get(r.recipe.id))).size < 2)
       return { ok: false, reason: "not_enough_recipes", message: "Il manque un des deux types de déjeuners pour ces choix. Essaie une autre cuisine ou un seul type de déjeuner." };
     pools.set(meal, pool);
   }
@@ -499,6 +500,34 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
           (!mixed || kinds.get(r.recipe.id) === kind);
         const choices = prior || mixed ? pool.filter(allowed) : pool;
         if (!choices.length) return unavailable;
+        if (edit?.day) {
+          // Tenir compte de la semaine entière, même pour un remplacement du lundi.
+          // Une recette écartée reste un dernier recours si elle seule respecte le budget.
+          const recent = new Map<string, number>();
+          if (Array.isArray(edit.recent)) {
+            for (const id of edit.recent.slice(-50)) {
+              const recipe = typeof id === "string" && bank.get(id.split("@")[0]);
+              if (recipe && recipe.meal === meal) recent.set(normalize(recipe.name), recent.size + 1);
+            }
+          }
+          const counts = new Map<string, number>();
+          const adjacent = new Set<string>();
+          for (const other of previous.values()) {
+            if (other.week !== w || other.meal !== meal || other.day === d) continue;
+            const recipe = bank.get(other.recipeId.split("@")[0]);
+            if (!recipe) continue;
+            const name = normalize(recipe.name);
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+            if (Math.abs(other.day - d) === 1) adjacent.add(name);
+          }
+          const ranked = choices.map(r => ({
+            r, recent: recent.get(dish(r)) ?? 0, adjacent: Number(adjacent.has(dish(r))),
+            count: counts.get(dish(r)) ?? 0, cost: approxCost(r, data, w) + fitCost(r),
+          })).sort((a, b) => a.recent - b.recent || a.adjacent - b.adjacent || a.count - b.count || a.cost - b.cost);
+          const candidates = ranked.map(c => c.r);
+          slots.push({ week: w, day: d, meal, r: candidates[0], candidates });
+          continue;
+        }
         const preferred = byCuisine.get(cuisines[(d - 1 + w) % cuisines.length])!;
         const list = preferred.filter(allowed);
         if (!list.length) list.push(...choices);
@@ -573,12 +602,21 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   // plus chers à la portion si le premier choix dépasse le budget.
   if (edit?.day && total > goalT) {
     const slot = slots.find(s => !s.lockedId)!;
-    for (const candidate of slot.candidates!) {
+    let lowest = total;
+    for (const candidate of slot.candidates!.slice(1)) {
       slot.r = candidate;
       total = costPlan(slots, data, req.weeks, pantryOwned).total;
+      lowest = Math.min(lowest, total);
       if (total <= goalT) break;
     }
-    if (total > goalT) return { ok: false, reason: "budget", message: "Aucune autre recette trouvée dans ton budget. Menu conservé." };
+    if (total > goalT) {
+      const bestTotal = round2(lowest + extrasCost + alcoholCost);
+      const canUseReserve = bestTotal <= req.budget && target < req.budget;
+      const dollars = (n: number) => n.toFixed(2).replace(".", ",") + " $";
+      return { ok: false, reason: "budget", canUseReserve, message: canUseReserve
+        ? `La marge de sécurité de 5 % limite le panier à ${dollars(normalTarget)}. Un remplacement est possible dans ton budget de ${dollars(req.budget)} en utilisant cette marge.`
+        : `Aucune autre recette trouvée dans ton budget de ${dollars(req.budget)}. Ton menu est conservé.` };
+    }
   }
   // maxPerWeek = nombre maximal de fois le même plat dans une semaine
   const reduce = (maxPerWeek: number) => {
@@ -632,7 +670,7 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   // Ordre des ajustements : la variété passe avant tout le reste.
   if (pantryOwned) notices.push("Ton garde-manger est déjà à la maison. Ces articles sont exclus du total.");
   reduce(2);
-  if (total > goalT) {
+  if (total > goalT && !edit) {
     // 1. Le garde-manger (sel, huile, épices…) est supposé déjà à la maison : la variété est préservée
     pantryOwned = true;
     total = costPlan(slots, data, req.weeks, true).total;
@@ -826,6 +864,8 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   }
   if (alcoholItems.length) for (const wk of weeks) { wk.list.push(...alcoholItems.map((x) => ({ ...x }))); wk.total = round2(wk.total + alcoholWeek); }
   const grandTotal = round2(costed.total + extrasCost + alcoholCost);
+  if (grandTotal > normalTarget && target > normalTarget)
+    notices.push("Ce remplacement utilise une partie de ta marge de sécurité de 5 %. Le total reste dans ton budget.");
   // Garde-fou : jamais au-dessus du budget visé
   if (grandTotal > target + 0.005)
     return { ok: false, reason: "budget", message: `Ce budget ne couvre pas tous tes repas. Avec ${Math.ceil(grandTotal / BUDGET_SAFETY)} $, chacun est prévu.`, minBudget: Math.ceil(grandTotal / BUDGET_SAFETY) };

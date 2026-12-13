@@ -53,10 +53,10 @@ function Menu() {
   const additions = useAdditions();
   const [allWeeks, setAllWeeks] = useState(false);
   const [busy, setBusy] = useState("");
-  const [feedback, setFeedback] = useState({ key: "", text: "" });
+  const [feedback, setFeedback] = useState<{ key: string; text: string; reserve?: boolean }>({ key: "", text: "" });
   const editing = useRef(false);
 
-  async function change(meal: MealId, day?: number) {
+  async function change(meal: MealId, day?: number, useReserve = false) {
     if (!plan || editing.current) return;
     editing.current = true;
     const key = day ? `${week}/${day}/${meal}` : meal;
@@ -65,20 +65,39 @@ function Menu() {
     try {
       const result = await requestPlan(plan.request, {
         meal, week: day || !allWeeks ? week : undefined, day,
+        recent: day ? plan.replacementHistory?.[key] : undefined, useReserve,
         pantryOwned: plan.weeks[0].pantryIncluded === false,
         slots: plan.weeks.flatMap(w => w.days.flatMap(d => d.meals.map(m => ({
           ...m, week: w.week, day: d.day, portion: plan.recipes[m.recipeId].portion,
         })))),
       });
       if (!result.ok) {
-        setFeedback({ key, text: result.message });
+        setFeedback({ key, text: result.message, reserve: result.canUseReserve });
         return;
       }
+      const history = { ...plan.replacementHistory };
+      let text = "Menu et liste d’épicerie mis à jour.";
+      if (day) {
+        const selected = (p: Plan) => p.weeks[week - 1].days.find(d => d.day === day)?.meals.find(m => m.meal === meal);
+        const before = selected(plan);
+        const after = selected(result);
+        if (!before || !after || before.recipeId === after.recipeId || !result.recipes[after.recipeId]) {
+          setFeedback({ key, text: "La recette n’a pas changé. Ton menu est conservé." });
+          return;
+        }
+        history[key] = [...(history[key] ?? []).filter(id => id !== before.recipeId), before.recipeId].slice(-50);
+        text = `${plan.recipes[before.recipeId].name} → ${result.recipes[after.recipeId].name} · Total de ${money(result.total)}`;
+      } else {
+        for (const w of plan.weeks) if (allWeeks || w.week === week) {
+          for (const d of w.days) delete history[`${w.week}/${d.day}/${meal}`];
+        }
+      }
+      result.replacementHistory = history;
       if (!(await savePlan(result))) throw new Error();
       setOpen(null);
       setChecked({});
       setPlan(result);
-      setFeedback({ key, text: "Menu et liste d’épicerie mis à jour." });
+      setFeedback({ key, text });
     } catch {
       setFeedback({ key, text: "Enregistrement impossible. Ton menu est conservé." });
     } finally {
@@ -94,7 +113,14 @@ function Menu() {
         <Button size="sm" variant={day ? "ghost" : "secondary"} loading={busy === key} disabled={!!busy}
           label={day ? "Remplacer cette recette" : `Régénérer les ${label(MEALS, meal).toLowerCase()}s`}
           onPress={() => change(meal, day)} />
-        {feedback.key === key && feedback.text ? <Text accessibilityRole="alert" style={s.cardMeta}>{feedback.text}</Text> : null}
+        {feedback.key === key && feedback.text ? (
+          <View style={{ gap: space(2), padding: space(3), backgroundColor: t.surfaceAlt, borderRadius: radius.md }}>
+            <Text accessibilityRole="alert" style={[s.cardMeta, { color: t.ink }]}>{feedback.text}</Text>
+            {feedback.reserve && day ? (
+              <Button size="sm" variant="accent" label="Utiliser la marge de 5 %" disabled={!!busy} onPress={() => change(meal, day, true)} />
+            ) : null}
+          </View>
+        ) : null}
       </View>
     );
   };

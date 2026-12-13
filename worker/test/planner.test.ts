@@ -306,3 +306,38 @@ try {
   globalThis.fetch = savedFetch;
 }
 console.log("✔ échec réseau signalé");
+
+// Le même bouton doit parcourir les choix avant de revenir à un plat écarté.
+{
+  const recent: string[] = [];
+  let current = menu;
+  for (let i = 0; i < 3; i++) {
+    const edit = editOf(current, "dejeuner", 1, 1);
+    const next = success(planMenu(request, bank, noImage, { ...edit, recent }));
+    recent.push(edit.slots[0].recipeId);
+    assert.ok(!recent.includes(slotsOf(next)[0].recipeId));
+    assert.deepEqual(slotsOf(next).slice(1), slotsOf(current).slice(1));
+    current = next;
+  }
+  assert.equal(new Set([...recent, slotsOf(current)[0].recipeId]).size, 4);
+  console.log("✔ trois remplacements de suite, quatre plats distincts, 41 repas inchangés");
+}
+
+// Sept omelettes utilisent un emballage. Le remplacement par un smoothie
+// ajoute un deuxième emballage, pile au plafond de 8 $ de ce panier de test.
+{
+  const [omelette, smoothie] = breakfastRecipes.slice(1, 3);
+  const req: PlanRequest = { ...request, weeks: 1, meals: ["dejeuner"], budget: 8 };
+  const saved = success(planMenu(req, { ...bank, recipes: [omelette] }, noImage));
+  const options = { ...bank, recipes: [omelette, smoothie] };
+  const edit = editOf(saved, "dejeuner", 1, 1);
+  const declined = planMenu(req, options, noImage, edit);
+  assert.ok(!declined.ok && declined.reason === "budget" && declined.canUseReserve);
+  const accepted = success(planMenu(req, options, noImage, { ...edit, useReserve: true }));
+  assert.equal(accepted.total, req.budget);
+  assert.equal(accepted.weeks[0].list.length, 2);
+  assert.deepEqual(slotsOf(accepted).slice(1), slotsOf(saved).slice(1));
+  const over = planMenu({ ...req, budget: 7.99 }, options, noImage, { ...edit, useReserve: true });
+  assert.ok(!over.ok && over.reason === "budget" && !over.canUseReserve);
+  console.log("✔ marge de sécurité sur choix explicite, refus dès un cent de dépassement");
+}

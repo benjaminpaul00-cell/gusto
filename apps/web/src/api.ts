@@ -16,16 +16,21 @@ export async function requestMinimum(req: PlanRequest, signal?: AbortSignal, onE
 }
 
 export async function requestPlan(req: PlanRequest, edit?: PlanEdit): Promise<PlanResponse> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
     const res = await fetch(`${API}/api/plan${edit ? "/edit" : ""}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...req, edit }),
+      signal: controller.signal,
     });
     const result = await res.json() as PlanResponse;
     if (!result || typeof result.ok !== "boolean" || (!res.ok && result.ok) || (!result.ok && !result.message)) throw new Error();
     return result;
   } catch {
     return { ok: false, reason: "invalid", message: "Connexion impossible. Vérifiez votre connexion Internet et réessayez." };
+  } finally {
+    clearTimeout(timeout);
   }
 }
