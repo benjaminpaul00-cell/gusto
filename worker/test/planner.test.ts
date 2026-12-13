@@ -485,3 +485,13 @@ import { BREAKFAST_CATEGORIES, type BreakfastCategory } from "../../shared/optio
   assert.equal(new Set(slotsOf(tight).map(s => breakfastFamily(tight.recipes[s.recipeId].name))).size, 7);
   console.log("✔ sept familles même après réduction du budget et regroupement des emballages");
 }
+
+{
+  const choices = classics.filter(r => /^(classique-)(dore|crepe|gaufre|muffin|rotie|gruau|yogourt)-(poire|banane)$/.test(r.id));
+  const p = success(planMenu({ ...request, weeks: 1, meals: ["dejeuner"], styles: ["gourmand"] },
+    { ...bank, recipes: choices }, noImage));
+  const fruit = slotsOf(p).map(s => p.recipes[s.recipeId].name.includes("poires") ? "poire" : "banane");
+  assert.ok(fruit.every((f, i) => !i || f !== fruit[i - 1]));
+  assert.equal(new Set(slotsOf(p).map(s => breakfastFamily(p.recipes[s.recipeId].name))).size, 7);
+  console.log("✔ alternance des fruits entre sept familles de déjeuners gourmands");
+}
