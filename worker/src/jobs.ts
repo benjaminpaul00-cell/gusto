@@ -83,13 +83,13 @@ const RECIPES_PER_CALL = 4;
 
 // Au plus un lot par jour, sans modifier les recettes internationales existantes.
 export async function replenishBreakfasts(env: Env) {
-  const rows = await env.DB.prepare("SELECT name, ingredients FROM recipes WHERE meal = 'dejeuner' AND status = 'active'")
-    .all<{ name: string; ingredients: string }>();
+  const rows = await env.DB.prepare("SELECT name, cuisine, ingredients FROM recipes WHERE meal = 'dejeuner' AND status = 'active'")
+    .all<{ name: string; cuisine: string; ingredients: string }>();
   const names = new Set<string>();
   const covered = new Set<string>();
   for (const row of rows.results) {
     const ingredients = JSON.parse(row.ingredients);
-    if (!hasMeat(ingredients) && breakfastKind({ name: row.name, ingredients }) === "traditional") {
+    if (!hasMeat(ingredients) && breakfastKind({ cuisine: row.cuisine, name: row.name, ingredients }) === "traditional") {
       names.add(canon(row.name));
       covered.add(breakfastFamily(row.name)!);
     }
@@ -113,11 +113,9 @@ async function genRecipes(env: Env, job: { cuisine: string; meal: string; count:
   const prompt = `Tu es un chef de grand talent qui crée des recettes pour des familles au Québec.
 Crée ${p.count} recettes de cuisine ${label(CUISINES, p.cuisine)}${CUISINE_HINT[p.cuisine] ? ` (${CUISINE_HINT[p.cuisine]})` : ""} pour le ${MEAL_HINT[p.meal] ?? p.meal}.
 ${p.meal === "dejeuner" ? "La viande est facultative. Préserve les traditions du matin de cette cuisine. Jamais de volaille, viande ou poisson dans un gruau, yogourt ou smoothie." : ""}
-${p.traditional ? "Uniquement des déjeuners classiques sans viande, volaille, poisson ni fruits de mer. Varie les familles et nomme-les dans le titre : gruaux aux fruits, smoothies protéinés complets, yogourts aux fruits et granola, œufs, omelettes, rôties, crêpes, gaufres, muffins, bagels, céréales, poudings de chia." : ""}
+${p.traditional ? "Déjeuners du quotidien au Québec, simples, sans fusion ni revisite gastronomique, sans viande, volaille, poisson ni fruits de mer. Commence le titre par le plat principal. Exemples : Rôties au beurre d’arachide et banane, Smoothie aux fraises, Œufs brouillés et pain grillé, Muffins aux bleuets. Varie les familles et nomme-les dans le titre : gruaux aux fruits, smoothies protéinés complets, yogourts aux fruits et granola, œufs, omelettes, rôties, crêpes, gaufres, muffins, bagels, céréales, poudings de chia." : ""}
 ${p.missing?.length ? "Priorité absolue, une recette pour chacune de ces familles manquantes : " + p.missing.join(", ") : ""}
-Niveau attendu : qualité restaurant, inspirée des plats emblématiques et des techniques des chefs les plus réputés de cette cuisine
-(assaisonnement juste, cuissons précises, textures et garnitures soignées, une touche qui fait la différence),
-mais réalisable à la maison avec un budget familial. Écris tout dans tes propres mots.
+${p.traditional ? "Des ingrédients courants et des préparations familiales simples." : "Niveau attendu : qualité restaurant, inspirée des plats emblématiques et des techniques des chefs les plus réputés de cette cuisine (assaisonnement juste, cuissons précises, textures et garnitures soignées, une touche qui fait la différence), mais réalisable à la maison avec un budget familial."} Écris tout dans tes propres mots.
 Ne nomme jamais de chef, de restaurant ni de livre, et ne dis pas que la recette vient d'un chef.
 Règles :
 - Chaque recette est un REPAS COMPLET qui nourrit 4 personnes. Jamais de dessert, de boisson seule (sauf smoothie-repas au déjeuner), de sauce ou d'accompagnement seul.
@@ -125,8 +123,8 @@ Règles :
 - Les ${p.count} recettes doivent être toutes différentes les unes des autres.
 - Ingrédients faciles à trouver dans les épiceries québécoises (Maxi, IGA, Metro, Super C), sauf si un ingrédient est essentiel à l'authenticité.
 - Recettes variées : certaines riches en protéines, certaines légères, certaines réconfortantes.
-- Portions pour 4 personnes. Entre 6 et 12 ingrédients par recette (garde-manger compris : huile, sel, épices).
-- Entre 5 et 8 étapes détaillées et précises (températures, durées, gestes), en français québécois standard.
+- Portions pour 4 personnes. ${p.traditional ? "Entre 3 et 8 ingrédients courants, sans garnitures superflues." : "Entre 6 et 12 ingrédients par recette (garde-manger compris : huile, sel, épices)."}
+- Entre ${p.traditional ? "3 et 6" : "5 et 8"} étapes détaillées et précises (températures, durées, gestes), en français québécois standard.
 - "name" de chaque ingrédient : nom générique au singulier, en minuscules, sans marque ni quantité (ex. « oignon jaune », « poitrine de poulet », « riz basmati »).
 - "unit" : uniquement "g", "ml" ou "unite".
 - "display" : obligatoire, la quantité telle qu'on l'écrit dans une recette (ex. « 2 gousses d'ail », « 500 g de bœuf haché »).
@@ -143,10 +141,12 @@ Réponds uniquement en JSON :
   for (const raw of out.recipes) {
     const r = { ...raw, name: capitalize(raw.name) };
     if (p.meal !== "dejeuner" && NOT_A_MEAL.test(r.name)) continue; // dessert : refusé
-    if (p.meal === "dejeuner" && breakfastKind(r) === "incompatible") continue;
-    if (p.traditional && (breakfastKind(r) !== "traditional" || hasMeat(r.ingredients))) continue;
+    if (p.meal === "dejeuner") {
+      const kind = breakfastKind({ ...r, cuisine: p.cuisine });
+      if (kind === "incompatible" || (p.traditional && (kind !== "traditional" || hasMeat(r.ingredients)))) continue;
+    }
     if (seen.has(canon(r.name))) continue; // doublon
-    if (r.ingredients.length < 5 || r.steps.length < 4) continue; // recette trop sommaire
+    if (r.ingredients.length < (p.traditional ? 3 : 5) || r.steps.length < (p.traditional ? 3 : 4)) continue;
     seen.add(canon(r.name));
     await saveRecipe(env, r, p.cuisine, p.meal);
   }
