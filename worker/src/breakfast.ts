@@ -1,3 +1,4 @@
+import type { BreakfastCategory } from "../../shared/options";
 import { normalize } from "./epiceries";
 import { isMeat } from "./meat";
 
@@ -9,14 +10,25 @@ const families = [
   ["gruau aux fruits", /^(gruaux?|porridge|flocons d avoine)\b/, /\b(gruau|avoine)\b/],
   ["smoothie protéiné", /^(smoothies?|frappes?)\b/, /\b(lait|boisson|yogourt|yaourt|bananes?|fruits?|fraises?|bleuets?)\b/],
   ["yogourt aux fruits et granola", /^(yogourts?|yaourts?|granola|parfaits?)\b/, /\b(yogourt|yaourt|granola)\b/],
-  ["rôties", /^(roties?|toasts?|pain dore|pain perdu|tartines?)\b/, /\bpain\b/],
-  ["crêpes ou gaufres", /^(crepes?|pancakes?|gaufres?)\b/, /\b(farine|avoine|crepes?|gaufres?)\b/],
+  ["pain doré", /^(pain dore|pain perdu)\b/, /\bpain\b/],
+  ["rôties", /^(roties?|toasts?|tartines?)\b/, /\bpain\b/],
+  ["crêpes", /^(crepes?|pancakes?)\b/, /\b(farine|avoine|crepes?)\b/],
+  ["gaufres", /^gaufres?\b/, /\b(farine|avoine|gaufres?)\b/],
   ["muffins", /^muffins?\b/, /\b(farine|avoine|muffins?)\b/],
   ["bagels", /^bagels?\b/, /\b(bagels?|farine)\b/],
   ["céréales", /^(muesli|cereales?)\b/, /\b(muesli|cereales?|flocons|avoine)\b/],
   ["pouding de chia", /^(pouding|pudding|graines de chia|chia)\b/, /\bchia\b/],
   ["œufs ou omelette", /^(omelettes?|oeufs?|sandwichs? dejeuner)\b/, /\boeufs?\b/],
 ] as const;
+const categories: Record<BreakfastCategory, typeof families[number][0]> = {
+  eggs: "œufs ou omelette", frenchToast: "pain doré", crepes: "crêpes", smoothie: "smoothie protéiné",
+  waffles: "gaufres", oats: "gruau aux fruits", yogurt: "yogourt aux fruits et granola", toast: "rôties", muffin: "muffins",
+};
+export function matchesCategory(r: Dish, category: BreakfastCategory) {
+  const family = familyOf(r.name);
+  return !!family && family[0] === categories[category] && r.ingredients.some(i => family[2].test(normalize(i.name)));
+}
+
 export const breakfastFamilies = families.map(([label]) => label);
 
 function familyOf(name: string) {

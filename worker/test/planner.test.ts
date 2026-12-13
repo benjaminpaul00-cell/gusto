@@ -370,3 +370,41 @@ console.log("✔ échec réseau signalé");
   assert.ok(macros.ok && macros.options.every(o => o.plan.nutrition && o.plan.total <= o.plan.target));
   console.log("✔ choix distincts, aucun changement avant confirmation, 41 repas protégés et macros recalculées");
 }
+
+import { classics } from "../src/classics";
+import { matchesCategory } from "../src/breakfast";
+import { BREAKFAST_CATEGORIES, type BreakfastCategory } from "../../shared/options";
+{
+  assert.equal(new Set(classics.map(r => r.id)).size, classics.length);
+  for (const r of classics) {
+    assert.equal(breakfastKind(r), "traditional", r.name);
+    for (const i of r.ingredients) {
+      if (!products.has(i.name)) addProduct(i.name, 2, 1000, "g", "Test", { unitWeightG: 50 });
+      if (i.unit === "unite") ingredients.get(i.name)!.unitWeightG = 50;
+    }
+  }
+  const expanded = { ...bank, recipes: [...bank.recipes, ...classics] };
+  const edit = editOf(menu, "dejeuner", 1, 1);
+  for (const category of Object.keys(BREAKFAST_CATEGORIES) as BreakfastCategory[]) {
+    const result = replacementOptions(request, expanded, noImage, { ...edit, category });
+    assert.ok(result.ok, category);
+    assert.equal(result.options.length, 6, category);
+    const names = new Set<string>();
+    for (const { plan, recipeId } of result.options) {
+      const r = plan.recipes[recipeId];
+      assert.ok(matchesCategory(r, category), r.name);
+      names.add(r.name);
+      assert.notEqual(recipeId, edit.slots[0].recipeId);
+      assert.deepEqual(slotsOf(plan).slice(1), edit.slots.slice(1));
+      assert.ok(plan.total <= request.budget);
+    }
+    assert.equal(names.size, 6);
+  }
+  assert.equal(replacementOptions(request, expanded, noImage, { ...editOf(menu, "diner", 1, 2), category: "eggs" }).ok, false);
+  assert.equal(replacementOptions(request, expanded, noImage, { ...edit, category: "unknown" as BreakfastCategory }).ok, false);
+  const limited = { ...expanded, recipes: [...bank.recipes, ...classics.filter(r => r.id === "classique-dore-pomme")] };
+  const few = replacementOptions(request, limited, noImage, { ...edit, category: "frenchToast" });
+  assert.ok(few.ok && few.options.length === 1);
+  assert.equal(replacementOptions({ ...request, budget: 1 }, expanded, noImage, { ...edit, category: "eggs" }).ok, false);
+  console.log("✔ neuf catégories, six choix distincts chacune, budget et 41 autres repas conservés, banque limitée");
+}
