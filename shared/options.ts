@@ -129,7 +129,15 @@ export const BREAKFASTS = [
   { id: "mixed", label: "Variés", hint: "Un mélange des deux" },
 ] as const;
 
+export const BREAKFAST_CATEGORIES = {
+  eggs: "Œufs et omelettes", frenchToast: "Pain doré", crepes: "Crêpes", smoothie: "Smoothies",
+  waffles: "Gaufres", oats: "Gruaux", yogurt: "Yogourts", toast: "Rôties", muffin: "Muffins",
+} as const;
+export type BreakfastCategory = keyof typeof BREAKFAST_CATEGORIES;
+export const BREAKFAST_CHOICES = 6;
+
 export interface PlanEdit {
+  category?: BreakfastCategory;
   recent?: string[]; // recettes déjà écartées pour ce repas, de la plus ancienne à la plus récente
   useReserve?: boolean; // seulement sur choix explicite pour un remplacement individuel
   meal: MealId;

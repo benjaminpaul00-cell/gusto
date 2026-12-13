@@ -4,11 +4,11 @@
 import { ingredientKey, isFree, normalize } from "./epiceries";
 import { macroDistance, macroPlan, portionFor } from "./macros";
 import { COMPLEMENTS, dayTotals, solveDay, type Complement } from "./macroSolve";
-import { breakfastKind, breakfastFamily } from "./breakfast";
+import { breakfastKind, breakfastFamily, matchesCategory } from "./breakfast";
 import { hasMeat } from "./meat";
 import { MEAL_SHARE as MEAL_SHARE_OF } from "../../shared/options";
 import {
-  BUDGET_SAFETY,
+  BREAKFAST_CATEGORIES, BREAKFAST_CHOICES, BUDGET_SAFETY,
   STYLES,
   type DietId,
   type HomemadeRecipe,
@@ -336,12 +336,15 @@ export function planMenuChecked(req: PlanRequest, data: PlannerData, imageUrl: (
 /** Prévisualisations complètes et indépendantes. Le client ne conserve que le choix confirmé. */
 export function replacementOptions(req: PlanRequest, data: PlannerData, image: (r: PlannerRecipe) => string | null, edit: PlanEdit): AlternativesResponse {
   if (!edit?.day || !edit.week) return { ok: false, reason: "invalid", message: "Sélectionne un repas précis." };
+  if (edit.category !== undefined && (edit.meal !== "dejeuner" || !Object.hasOwn(BREAKFAST_CATEGORIES, edit.category)))
+    return { ok: false, reason: "invalid", message: "Catégorie de déjeuner inconnue." };
+  const limit = edit.meal === "dejeuner" ? BREAKFAST_CHOICES : 4;
   const options: Extract<AlternativesResponse, { ok: true }>["options"] = [];
   const tried = new Set<string>();
   let failure: Extract<PlanResponse, { ok: false }> | undefined;
   // Limiter les résolutions de macros sur le Worker. Un essai rejeté ne masque
   // pas les autres recettes qui pourraient satisfaire les objectifs.
-  for (let attempt = 0; attempt < 6 && options.length < 4; attempt++) {
+  for (let attempt = 0; attempt < limit + 2 && options.length < limit; attempt++) {
     const count = tried.size;
     const result = planMenu(req, data, image, { ...edit, useReserve: true }, tried);
     if (!result.ok) {
@@ -399,6 +402,7 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
     for (const r of data.recipes) {
       if (r.meal !== meal) continue;
       if (meal === "dejeuner") {
+        if (edit?.category && !matchesCategory(r, edit.category)) continue;
         const kind = kinds.get(r.id);
         if (kind === "incompatible" || (breakfast !== "mixed" && breakfast !== kind)) continue;
         if (kind === "international" && !(req.cuisines as string[]).includes(r.cuisine)) continue;
@@ -523,9 +527,16 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         }
         const mixed = meal === "dejeuner" && breakfast === "mixed";
         const kind = d % 2 ? "traditional" : "international";
+        // Pour un remplacement explicite, le type n’est pas lié au numéro
+        // du jour, mais la semaine variée doit garder les deux types.
+        const otherKinds = mixed && edit?.day && edit.category
+          ? new Set(edit.slots.filter(s => s.week === w && s.meal === meal && s.day !== d)
+            .map(s => kinds.get(s.recipeId.split("@")[0])))
+          : null;
         const oldDish = prior && normalize(prior.name);
         const allowed = (r: Resolved) => !tried?.has(dish(r)) && (!prior || (r.recipe.id !== prior.id && dish(r) !== oldDish)) &&
-          (!mixed || kinds.get(r.recipe.id) === kind);
+          (!mixed || (otherKinds ? otherKinds.has(kinds.get(r.recipe.id) === "traditional" ? "international" : "traditional")
+            : kinds.get(r.recipe.id) === kind));
         const choices = prior || mixed ? pool.filter(allowed) : pool;
         if (!choices.length) return unavailable;
         if (edit?.day) {

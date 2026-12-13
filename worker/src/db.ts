@@ -1,3 +1,4 @@
+import { classics } from "./classics";
 import { STYLE_RULES, type StyleId, type Unit } from "../../shared/options";
 import { hasMeat } from "./meat";
 import type { IngredientInfo, PlannerData, PlannerRecipe, StoreProduct } from "./planner";
@@ -121,7 +122,7 @@ export async function loadPlannerData(env: Env, store: string): Promise<PlannerD
     });
   }
 
-  const data = { recipes, ingredients, products };
+  const data = { recipes: [...recipes, ...classics], ingredients, products };
   memo.set(store, { at: now(), data });
   return data;
 }

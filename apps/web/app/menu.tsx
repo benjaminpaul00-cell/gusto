@@ -7,7 +7,7 @@ import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "r
 import { DatePicker, longDate } from "../src/components/DatePicker";
 import { Screen } from "../src/components/Screen";
 import { Button, IconBadge } from "../src/components/ui";
-import { CUISINES, MEALS, STORES, type AlternativesResponse, type PlanEdit, type MealId, type ListItem, type PlanResponse, type RecipeView } from "../../../shared/options";
+import { BREAKFAST_CATEGORIES, BREAKFAST_CHOICES, type BreakfastCategory, CUISINES, MEALS, STORES, type AlternativesResponse, type PlanEdit, type MealId, type ListItem, type PlanResponse, type RecipeView } from "../../../shared/options";
 import { AdSlot } from "../src/components/AdSlot";
 import { AddedGroceries, AddedRecipes, useAdditions } from "../src/components/Additions";
 import { Chip } from "../src/components/Chip";
@@ -54,11 +54,11 @@ function Menu() {
   const additions = useAdditions();
   const [allWeeks, setAllWeeks] = useState(false);
   const [busy, setBusy] = useState("");
-  const [picker, setPicker] = useState<{ meal: MealId; day: number; current: RecipeView; options: Choice[] } | null>(null);
+  const [picker, setPicker] = useState<{ meal: MealId; day: number; current: RecipeView; category?: BreakfastCategory | "all"; error?: string; options: Choice[] } | null>(null);
   const [feedback, setFeedback] = useState<{ key: string; text: string }>({ key: "", text: "" });
   const editing = useRef(false);
 
-  async function change(meal: MealId, day?: number, choice?: Choice) {
+  async function change(meal: MealId, day?: number, choice?: Choice, category?: BreakfastCategory | "all") {
     if (!plan || editing.current) return;
     editing.current = true;
     const key = day ? `${week}/${day}/${meal}` : meal;
@@ -67,6 +67,7 @@ function Menu() {
     try {
       const edit: PlanEdit = {
         meal, week: day || !allWeeks ? week : undefined, day,
+        category: category === "all" ? undefined : category,
         recent: day ? plan.replacementHistory?.[key] : undefined,
         pantryOwned: plan.weeks[0].pantryIncluded === false,
         slots: plan.weeks.flatMap(w => w.days.flatMap(d => d.meals.map(m => ({
@@ -76,9 +77,16 @@ function Menu() {
       if (day && !choice) {
         const slot = edit.slots.find(m => m.week === week && m.day === day && m.meal === meal);
         if (!slot) return;
+        const selection = { meal, day, current: plan.recipes[slot.recipeId] };
+        if (meal === "dejeuner" && !category) {
+          setPicker({ ...selection, options: [] });
+          return;
+        }
         const response = await requestAlternatives(plan.request, edit);
-        if (!response.ok) setFeedback({ key, text: response.message });
-        else setPicker({ meal, day, current: plan.recipes[slot.recipeId], options: response.options });
+        if (!response.ok) {
+          if (category) setPicker({ ...selection, options: [], error: response.message });
+          else setFeedback({ key, text: response.message });
+        } else setPicker({ ...selection, category, options: response.options });
         return;
       }
       const result = choice ? choice.plan : await requestPlan(plan.request, edit);
@@ -118,6 +126,7 @@ function Menu() {
     }
   }
 
+  const categories = picker?.meal === "dejeuner" && !picker.category;
   const action = (meal: MealId, day?: number) => {
     const key = day ? `${week}/${day}/${meal}` : meal;
     return (
@@ -282,11 +291,30 @@ function Menu() {
             <View style={s.sheet}>
               <View style={{ padding: space(4), gap: space(1) }}>
                 <Text style={s.cardMeal}>{DAYS[picker.day - 1]} · {label(MEALS, picker.meal)}</Text>
-                <Text style={[s.h3, { marginTop: 0 }]}>Choisir une autre recette</Text>
+                <Text style={[s.h3, { marginTop: 0 }]}>{categories ? "Choisir une catégorie" : picker.category && picker.category !== "all" ? BREAKFAST_CATEGORIES[picker.category] : "Choisir une autre recette"}</Text>
                 <Text style={s.note}>À remplacer · {picker.current.name}</Text>
                 <Text style={s.cardMeta}>Total actuel de {money(plan.total)} sur {money(plan.request.budget)}</Text>
               </View>
-              <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space(4), gap: space(4), paddingBottom: space(4) }}>
+              <ScrollView key={picker.category ?? "categories"} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space(4), gap: space(4), paddingBottom: space(4) }}>
+                {categories && (
+                  <>
+                    <Text accessibilityRole={picker.error ? "alert" : undefined} style={s.note}>
+                      {busy ? "Recherche des recettes compatibles…" : picker.error || `Jusqu’à ${BREAKFAST_CHOICES} recettes selon tes préférences et ton budget.`}
+                    </Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(3) }}>
+                      {(Object.keys(BREAKFAST_CATEGORIES) as BreakfastCategory[]).map(id => (
+                        <Pressable key={id} accessibilityRole="button" disabled={!!busy}
+                          onPress={() => change(picker.meal, picker.day, undefined, id)}
+                          style={({ pressed }) => [s.card, { flexBasis: "46%", flexGrow: 1, minHeight: 64, paddingRight: space(3),
+                            backgroundColor: pressed ? t.tag : t.surface, opacity: busy ? 0.55 : 1 }]}>
+                          <Text style={{ fontFamily: font.bold, color: t.ink, fontSize: 16, flexShrink: 1 }}>{BREAKFAST_CATEGORIES[id]}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <Button full variant="accent" label="Toutes les catégories" disabled={!!busy} onPress={() => change(picker.meal, picker.day, undefined, "all")} />
+                  </>
+                )}
+                {picker.category && <Text style={s.note}>{picker.options.length === 1 ? "1 recette compatible" : `${picker.options.length} recettes compatibles`} avec tes choix et ton budget.</Text>}
                 {picker.options.map(option => {
                   const r = option.plan.recipes[option.recipeId];
                   return (
@@ -307,7 +335,9 @@ function Menu() {
                   );
                 })}
               </ScrollView>
-              <View style={{ padding: space(3) }}>
+              <View style={{ padding: space(3), gap: space(2) }}>
+                {picker.category && <Button full size="sm" variant="accent" label="Changer de catégorie" disabled={!!busy}
+                  onPress={() => setPicker({ ...picker, category: undefined, options: [] })} />}
                 <Button full size="sm" variant="secondary" label="Garder ma recette" disabled={!!busy} onPress={() => setPicker(null)} />
               </View>
             </View>
