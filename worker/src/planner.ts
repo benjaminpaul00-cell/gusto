@@ -351,8 +351,8 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
       if (cuisines && !cuisines.includes(r.cuisine)) continue;
       if (strictStyles && !r.styles.some((s) => styles.includes(s))) continue;
       if (!(req.diets ?? []).every((d) => r.diets.includes(d))) continue; // restrictions : jamais assouplies
-      // Chaque repas contient viande, volaille, poisson ou fruits de mer (les œufs ne comptent pas), sauf menu végétarien
-      if (!(req.diets ?? []).includes("vegetarien") && !(r.meat ?? hasMeat(r.ingredients))) continue;
+      // Dîner et souper : viande, volaille, poisson ou fruits de mer, sauf menu végétarien. Le déjeuner peut être sans viande.
+      if (meal !== "dejeuner" && !(req.diets ?? []).includes("vegetarien") && !(r.meat ?? hasMeat(r.ingredients))) continue;
       const portion = mp ? portionFor(mp, meal, r) : 1;
       const res = resolveRecipe(r, req.people * portion, data, req.onlyStore);
       if (res) pool.push(mp ? { ...res, portion } : res);
