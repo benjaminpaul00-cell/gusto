@@ -176,4 +176,102 @@ if (res.ok) {
     console.log("✔ spéciaux : menu bâti avec le poulet en rabais");
   }
 }
-console.log("Tous les tests passent.");
+console.log("Tests de base réussis.");
+
+// Édition d'un menu complet, avec les mêmes produits et prix de test.
+import type { MealId, PlanEdit, PlanResponse } from "../../shared/options";
+import { requestPlan } from "../../apps/web/src/api";
+import { buildIcs } from "../../apps/web/src/export/ics";
+import { breakfastKind } from "../src/breakfast";
+
+type Menu = Extract<PlanResponse, { ok: true }>;
+const noImage = () => null;
+const breakfastRecipes = ["Gruau aux fruits", "Omelette", "Smoothie", "Rôties", "Soup joumou", "Akasan"].map((name, i): PlannerRecipe => ({
+  ...R(name, i < 4 ? "quebecoise" : "haitienne", [{ name: "riz", unit: "g", qty: i === 0 ? 800 : 100 }]),
+  meal: "dejeuner", meat: false, diets: ["vegetarien", "sans_gluten"],
+}));
+const lunchRecipes = recipes.slice(0, 3).map((r): PlannerRecipe => ({ ...r, meal: "diner", id: "midi-" + r.id, name: "midi-" + r.name }));
+const bank = { ...data, recipes: [...breakfastRecipes, ...lunchRecipes, ...recipes] };
+const request: PlanRequest = { ...base, meals: ["dejeuner", "diner", "souper"], budget: 2000 };
+function success(r: PlanResponse): Menu {
+  assert.ok(r.ok, JSON.stringify(r.ok ? "" : r));
+  return r;
+}
+const slotsOf = (p: Menu) => p.weeks.flatMap(w => w.days.flatMap(d => d.meals.map(m => ({
+  ...m, week: w.week, day: d.day, portion: p.recipes[m.recipeId].portion,
+}))));
+function editOf(p: Menu, meal: MealId, week?: number, day?: number): PlanEdit {
+  return { meal, week, day, pantryOwned: false, slots: slotsOf(p) };
+}
+for (const name of ["Gruau au poulet", "Smoothie", "Pouding de chia", "Yogourt avec granola"]) {
+  assert.equal(breakfastKind({ name, ingredients: [{ name: "poulet" }] }), "incompatible");
+}
+const menu = success(planMenu(request, bank, noImage));
+for (const breakfast of [undefined, "traditional", "international", "mixed"] as const) {
+  const p = success(planMenu({ ...request, breakfast, meals: ["dejeuner"], diets: breakfast ? ["vegetarien"] : [] }, bank, noImage));
+  const kinds = new Set(Object.values(p.recipes).map(breakfastKind));
+  assert.deepEqual(kinds, new Set(breakfast === "mixed" ? ["traditional", "international"] : [breakfast ?? "traditional"]));
+}
+assert.equal(planMenu({ ...request, meals: ["dejeuner"], diets: ["sans_noix"] }, bank, noImage).ok, false);
+console.log("✔ déjeuners sans viande, trois préférences, ancienne requête et restrictions");
+const original = JSON.stringify(menu);
+for (const meal of request.meals) {
+  for (const [week, day] of [[2, 4], [1, undefined], [undefined, undefined]] as const) {
+    const edit = editOf(menu, meal, week, day);
+    const result = success(planMenu(request, bank, noImage, edit));
+    const after = slotsOf(result);
+    assert.equal(after.length, 42);
+    edit.slots.forEach((sl, i) => {
+      if (sl.meal === meal && (!week || sl.week === week) && (!day || sl.day === day)) {
+        assert.notEqual(sl.recipeId, after[i].recipeId);
+      } else {
+        assert.deepEqual(after[i], sl);
+        assert.deepEqual(result.recipes[sl.recipeId], menu.recipes[sl.recipeId]);
+      }
+    });
+    let total = 0;
+    for (const w of result.weeks) {
+      const grams = w.days.flatMap(d => d.meals).reduce((n, m) =>
+        n + (bank.recipes.find(r => r.id === m.recipeId)!.ingredients.find(i => i.name === "riz")?.qty ?? 0), 0);
+      assert.equal(w.list.filter(i => i.ingredient === "riz").length, 1);
+      assert.equal(w.list.find(i => i.ingredient === "riz")!.packages, Math.ceil(grams / 2000));
+      assert.equal([...w.list, ...w.pantry, ...w.specialty].reduce((n, i) => n + i.packages * i.unitPrice, 0), w.total);
+      total += w.total;
+    }
+    assert.equal(result.total, total);
+    assert.ok(total <= result.target);
+    const ics = buildIcs(result, { start: new Date(2026, 11, 14), meals: true, shopping: true });
+    assert.equal(ics.match(/BEGIN:VEVENT/g)?.length, 44);
+    assert.ok(ics.includes(result.recipes[after[0].recipeId].name));
+  }
+}
+console.log("✔ 9 éditions ciblées, autres repas identiques, riz partagé, emballages, budget et calendrier");
+const singleBank = { ...bank, recipes: breakfastRecipes.slice(0, 1) };
+const single = success(planMenu({ ...request, meals: ["dejeuner"] }, singleBank, noImage));
+assert.equal(planMenu(single.request, singleBank, noImage, editOf(single, "dejeuner", 1, 1)).ok, false);
+assert.equal(planMenu({ ...request, budget: 1 }, bank, noImage, editOf(menu, "diner", 1, 1)).ok, false);
+assert.equal(planMenu(request, bank, noImage, editOf(menu, "diner", 5)).ok, false);
+assert.equal(JSON.stringify(menu), original);
+console.log("✔ aucun remplacement partiel si alternative absente, budget dépassé ou semaine invalide");
+
+const macroRequest = { ...request, macros: { kcal: 1800, protein: 19, carbs: 46, fat: 35 } };
+const macroMenu = success(planMenu(macroRequest, bank, noImage));
+const changed = success(planMenu(macroRequest, bank, noImage, editOf(macroMenu, "dejeuner", 1, 1)));
+assert.deepEqual(slotsOf(changed).slice(1), slotsOf(macroMenu).slice(1));
+for (const d of changed.nutrition!.days) {
+  for (const key of ["kcal", "protein", "carbs", "fat"] as const) {
+    const day = slotsOf(changed).filter(s => s.week === d.week && s.day === d.day);
+    assert.equal(d[key], Math.round(day.reduce((n, s) => n + changed.recipes[s.recipeId][key]! * s.portion!, 0)));
+    assert.ok(Math.abs(d[key] - changed.nutrition!.target[key]) <= changed.nutrition!.target[key] * 0.1);
+  }
+}
+console.log("✔ portions conservées et bilan nutritionnel recalculé sur 14 jours");
+const savedFetch = globalThis.fetch;
+try {
+  globalThis.fetch = async () => { throw new Error("offline"); };
+  const failure = await requestPlan(request, editOf(menu, "souper"));
+  assert.ok(!failure.ok && failure.message.includes("Connexion"));
+} finally {
+  globalThis.fetch = savedFetch;
+}
+console.log("✔ échec réseau signalé");

@@ -2,12 +2,12 @@ import { Image } from "expo-image";
 import { Link } from "expo-router";
 import Head from "expo-router/head";
 import { ArrowLeft, ArrowRight, CalendarDays, FileDown, Info, ShoppingBasket, Utensils, X } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DatePicker, longDate } from "../src/components/DatePicker";
 import { Screen } from "../src/components/Screen";
 import { Button, IconBadge } from "../src/components/ui";
-import { CUISINES, MEALS, STORES, type ListItem, type PlanResponse, type RecipeView } from "../../../shared/options";
+import { CUISINES, MEALS, STORES, type MealId, type ListItem, type PlanResponse, type RecipeView } from "../../../shared/options";
 import { AdSlot } from "../src/components/AdSlot";
 import { AddedGroceries, AddedRecipes, useAdditions } from "../src/components/Additions";
 import { Chip } from "../src/components/Chip";
@@ -17,7 +17,8 @@ import { buildPdfHtml } from "../src/export/html";
 import { buildIcs } from "../src/export/ics";
 import { exportPdf } from "../src/export/pdf";
 import { saveFile } from "../src/export/save";
-import { loadPlan } from "../src/storage";
+import { requestPlan } from "../src/api";
+import { loadPlan, savePlan } from "../src/storage";
 import { font, money, r as rsp, radius, space, useTheme, type Theme } from "../src/theme";
 import { dealText } from "../src/deal";
 import { NutritionPanel } from "../src/components/NutritionPanel";
@@ -50,6 +51,53 @@ function Menu() {
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [exporting, setExporting] = useState<"pdf" | "cal" | null>(null);
   const additions = useAdditions();
+  const [allWeeks, setAllWeeks] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [feedback, setFeedback] = useState({ key: "", text: "" });
+  const editing = useRef(false);
+
+  async function change(meal: MealId, day?: number) {
+    if (!plan || editing.current) return;
+    editing.current = true;
+    const key = day ? `${week}/${day}/${meal}` : meal;
+    setBusy(key);
+    setFeedback({ key, text: "" });
+    try {
+      const result = await requestPlan(plan.request, {
+        meal, week: day || !allWeeks ? week : undefined, day,
+        pantryOwned: plan.weeks[0].pantryIncluded === false,
+        slots: plan.weeks.flatMap(w => w.days.flatMap(d => d.meals.map(m => ({
+          ...m, week: w.week, day: d.day, portion: plan.recipes[m.recipeId].portion,
+        })))),
+      });
+      if (!result.ok) {
+        setFeedback({ key, text: result.message });
+        return;
+      }
+      if (!(await savePlan(result))) throw new Error();
+      setOpen(null);
+      setChecked({});
+      setPlan(result);
+      setFeedback({ key, text: "Menu et liste d’épicerie mis à jour." });
+    } catch {
+      setFeedback({ key, text: "Enregistrement impossible. Ton menu est conservé." });
+    } finally {
+      editing.current = false;
+      setBusy("");
+    }
+  }
+
+  const action = (meal: MealId, day?: number) => {
+    const key = day ? `${week}/${day}/${meal}` : meal;
+    return (
+      <View key={key} style={{ gap: space(2), maxWidth: "100%" }}>
+        <Button size="sm" variant={day ? "ghost" : "secondary"} loading={busy === key} disabled={!!busy}
+          label={day ? "Remplacer cette recette" : `Régénérer les ${label(MEALS, meal).toLowerCase()}s`}
+          onPress={() => change(meal, day)} />
+        {feedback.key === key && feedback.text ? <Text accessibilityRole="alert" style={s.cardMeta}>{feedback.text}</Text> : null}
+      </View>
+    );
+  };
 
   useEffect(() => { loadPlan().then(setPlan); }, []);
 
@@ -137,6 +185,13 @@ function Menu() {
 
           {tab === "menu" ? (
             <View style={{ gap: space(6) }}>
+              {plan.weeks.length > 1 && (
+                <View style={s.chips}>
+                  <Chip radio label={`Semaine ${week} seulement`} selected={!allWeeks} onPress={() => setAllWeeks(false)} />
+                  <Chip radio label="Toutes les semaines" selected={allWeeks} onPress={() => setAllWeeks(true)} />
+                </View>
+              )}
+              <View style={s.chips}>{plan.request.meals.map(meal => action(meal))}</View>
               {plan.nutrition ? <NutritionPanel n={plan.nutrition} week={week} t={t} /> : null}
               {w.days.map((d, dayIndex) => (
                 <View key={d.day} style={{ gap: space(3) }}>
@@ -154,7 +209,7 @@ function Menu() {
                       );
                     }
                     const r = plan.recipes[m.recipeId];
-                    return <MealCard key={m.meal} r={r} meal={label(MEALS, m.meal)} onPress={() => setOpen(r)} s={s} t={t} />;
+                    return <View key={m.meal} style={{ gap: space(2) }}><MealCard r={r} meal={label(MEALS, m.meal)} onPress={() => !editing.current && setOpen(r)} s={s} t={t} />{action(meal, d.day)}</View>;
                   })}
                 </View>
               ))}
@@ -175,8 +230,8 @@ function Menu() {
               <Text style={[s.note, { color: t.onBrandMuted }]}>Imprime ta liste ou ajoute tes repas à ton calendrier.</Text>
             </View>
             <View style={s.chips}>
-              <Button label="PDF" variant="inverse" icon={FileDown} onPress={() => setExporting("pdf")} a11y="Exporter en PDF" />
-              <Button label="Calendrier" variant="accent" icon={CalendarDays} onPress={() => setExporting("cal")} a11y="Ajouter à mon calendrier" />
+              <Button disabled={!!busy} label="PDF" variant="inverse" icon={FileDown} onPress={() => setExporting("pdf")} a11y="Exporter en PDF" />
+              <Button disabled={!!busy} label="Calendrier" variant="accent" icon={CalendarDays} onPress={() => setExporting("cal")} a11y="Ajouter à mon calendrier" />
             </View>
           </View>
 

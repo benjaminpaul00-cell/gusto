@@ -1,7 +1,7 @@
-import { ALCOHOLS, CUISINES, DIETS, EXTRAS, MEALS, STORES, STYLES, type PlanRequest } from "../../shared/options";
+import { BREAKFASTS, ALCOHOLS, CUISINES, DIETS, EXTRAS, MEALS, STORES, STYLES, type PlanRequest } from "../../shared/options";
 import { checkRateLimit, enqueue, loadPlannerData, loadPlannerDataFor, type Env } from "./db";
 import { getImage } from "./images";
-import { cleanup, enqueueDietTagging, enqueueMacroTagging, runJobs, savePrices, seed, type BookRecipe } from "./jobs";
+import { replenishBreakfasts, cleanup, enqueueDietTagging, enqueueMacroTagging, runJobs, savePrices, seed, type BookRecipe } from "./jobs";
 import type { StoreMatch } from "./epiceries";
 import { planMenu, planMenuChecked } from "./planner";
 import { getSection, importExternal, listSection, moderate, moderationPage, priceSection, rateSection, searchRecipe, submitRecipe, setSectionPhoto, underLimit } from "./section";
@@ -30,6 +30,7 @@ function sanitize(body: any): PlanRequest {
     store: stores[0] ?? (undefined as never),
     stores,
     specialsOnly: !!body?.specialsOnly,
+    breakfast: BREAKFASTS.find(b => b.id === body?.breakfast)?.id ?? "traditional",
     meals: pick(MEALS, body?.meals),
     weeks: Math.round(Number(body?.weeks)),
     people: Math.round(Number(body?.people)),
@@ -57,15 +58,19 @@ function sanitize(body: any): PlanRequest {
   };
 }
 
-async function handlePlan(req: Request, env: Env): Promise<Response> {
+async function handlePlan(req: Request, env: Env, editing = false): Promise<Response> {
   const ip = req.headers.get("CF-Connecting-IP") ?? "inconnu";
   if (!(await checkRateLimit(env, ip))) {
     return json(env, { ok: false, reason: "rate_limited", message: "Limite quotidienne atteinte. Réessayez demain." }, 429);
   }
-  const request = sanitize(await req.json().catch(() => null));
+  const body: any = await req.json().catch(() => null);
+  const request = sanitize(body);
+  if ((editing && !body?.edit) || (body?.diets && (!Array.isArray(body.diets) || body.diets.some((d: any) => !request.diets.includes(d)))))
+    return json(env, { ok: false, reason: "invalid", message: "Menu ou restrictions non reconnus." }, 400);
   const data = await loadPlannerDataFor(env, request.stores?.length ? request.stores : [request.store ?? "maxi"]);
   const base = env.PUBLIC_API_URL.replace(/\/$/, "");
-  const result = planMenuChecked(request, data, (r) => (r.image ? `${base}/img/${r.image}` : null));
+  const image = (r: { image: string | null }) => r.image ? `${base}/img/${r.image}` : null;
+  const result = editing ? planMenu(request, data, image, body.edit) : planMenuChecked(request, data, image);
   return json(env, result, result.ok ? 200 : result.reason === "invalid" ? 400 : 200);
 }
 
@@ -328,6 +333,7 @@ const app = {
     if (req.method === "OPTIONS") return new Response(null, { headers: cors(env) });
 
     try {
+      if (path === "/api/plan/edit" && req.method === "POST") return await handlePlan(req, env, true);
       if (path === "/api/plan" && req.method === "POST") return await handlePlan(req, env);
       if (path === "/api/plan/minimum" && req.method === "POST") return await handleMinimum(req, env);
       // Section Recettes
@@ -362,7 +368,7 @@ const app = {
     // Une fois par jour (vers 4 h au Québec) : effacer les compteurs anti-abus de la veille,
     // comme l'annonce la politique de confidentialité.
     const t = new Date(event.scheduledTime);
-    if (t.getUTCHours() === 8 && t.getUTCMinutes() < 10) ctx.waitUntil(cleanup(env));
+    if (t.getUTCHours() === 8 && t.getUTCMinutes() < 10) ctx.waitUntil(Promise.all([cleanup(env), replenishBreakfasts(env)]));
   },
 } satisfies ExportedHandler<Env>;
 

@@ -15,8 +15,9 @@ async function read<T>(key: string): Promise<T | null> {
 async function write(key: string, value: unknown) {
   try {
     await AsyncStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* stockage plein ou désactivé : l'outil fonctionne quand même */
+    return false;
   }
 }
 
