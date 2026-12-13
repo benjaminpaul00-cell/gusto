@@ -2,6 +2,8 @@
 // Chaque exécution traite des tâches dans la limite de sous-requêtes (JOB_BUDGET : 40 au forfait gratuit, plus au forfait payant)
 // et s'arrête après 8 minutes pour ne jamais chevaucher le passage suivant (toutes les 10 minutes).
 
+import { breakfastKind } from "./breakfast";
+import { hasMeat } from "./meat";
 import { CUISINES, DIETS, MEALS, type Unit } from "../../shared/options";
 import { AllProvidersFailed, generateImage, generateJson, imagePrompt } from "./ai";
 import { computeStyles, enqueue, now, type Env } from "./db";
@@ -79,7 +81,25 @@ diabetique = convient à une personne diabétique : aucun sucre ni sirop ajouté
 // Au plus 4 recettes par demande : les quotas gratuits limitent les jetons par minute.
 const RECIPES_PER_CALL = 4;
 
-async function genRecipes(env: Env, job: { cuisine: string; meal: string; count: number }) {
+// Au plus un lot par jour, sans modifier les recettes internationales existantes.
+export async function replenishBreakfasts(env: Env) {
+  const rows = await env.DB.prepare("SELECT name, ingredients FROM recipes WHERE meal = 'dejeuner' AND status = 'active'")
+    .all<{ name: string; ingredients: string }>();
+  const names = new Set<string>();
+  for (const row of rows.results) {
+    const ingredients = JSON.parse(row.ingredients);
+    if (!hasMeat(ingredients) && breakfastKind({ name: row.name, ingredients }) === "traditional") names.add(canon(row.name));
+  }
+  if (names.size >= 14) return;
+  const payload = JSON.stringify({ cuisine: "quebecoise", meal: "dejeuner", count: Math.min(4, 14 - names.size), traditional: true });
+  const time = now();
+  await env.DB.prepare(`INSERT INTO jobs (kind, payload, run_after, created_at)
+    SELECT 'gen_recipes', ?, ?, ? WHERE NOT EXISTS (
+      SELECT 1 FROM jobs WHERE kind = 'gen_recipes' AND json_extract(payload, '$.traditional') = 1
+      AND (status = 'queued' OR created_at > ?))`).bind(payload, time, time, time - 86400000).run();
+}
+
+async function genRecipes(env: Env, job: { cuisine: string; meal: string; count: number; traditional?: boolean }) {
   const p = { ...job, count: Math.min(job.count, RECIPES_PER_CALL) };
   // Noms déjà utilisés pour cette cuisine, tous repas confondus, pour éviter les doublons
   const existing = await env.DB.prepare("SELECT name FROM recipes WHERE cuisine = ?").bind(p.cuisine).all<{ name: string }>();
@@ -87,12 +107,14 @@ async function genRecipes(env: Env, job: { cuisine: string; meal: string; count:
 
   const prompt = `Tu es un chef de grand talent qui crée des recettes pour des familles au Québec.
 Crée ${p.count} recettes de cuisine ${label(CUISINES, p.cuisine)}${CUISINE_HINT[p.cuisine] ? ` (${CUISINE_HINT[p.cuisine]})` : ""} pour le ${MEAL_HINT[p.meal] ?? p.meal}.
+${p.meal === "dejeuner" ? "La viande est facultative. Préserve les traditions du matin de cette cuisine. Jamais de volaille, viande ou poisson dans un gruau, yogourt ou smoothie." : ""}
+${p.traditional ? "Uniquement des déjeuners classiques sans viande, volaille, poisson ni fruits de mer. Varie les familles et nomme-les dans le titre : gruaux aux fruits, smoothies protéinés complets, yogourts aux fruits et granola, œufs, omelettes, rôties, crêpes, gaufres, muffins, bagels, céréales, poudings de chia." : ""}
 Niveau attendu : qualité restaurant, inspirée des plats emblématiques et des techniques des chefs les plus réputés de cette cuisine
 (assaisonnement juste, cuissons précises, textures et garnitures soignées, une touche qui fait la différence),
 mais réalisable à la maison avec un budget familial. Écris tout dans tes propres mots.
 Ne nomme jamais de chef, de restaurant ni de livre, et ne dis pas que la recette vient d'un chef.
 Règles :
-- Chaque recette est un REPAS COMPLET qui nourrit 4 personnes. Jamais de dessert, de boisson, de sauce ou d'accompagnement seul.
+- Chaque recette est un REPAS COMPLET qui nourrit 4 personnes. Jamais de dessert, de boisson seule (sauf smoothie-repas au déjeuner), de sauce ou d'accompagnement seul.
 - "name" : nom du plat en français, avec une majuscule initiale (ex. « Poulet au beurre », « Soupe aux pois »).
 - Les ${p.count} recettes doivent être toutes différentes les unes des autres.
 - Ingrédients faciles à trouver dans les épiceries québécoises (Maxi, IGA, Metro, Super C), sauf si un ingrédient est essentiel à l'authenticité.
@@ -115,13 +137,15 @@ Réponds uniquement en JSON :
   for (const raw of out.recipes) {
     const r = { ...raw, name: capitalize(raw.name) };
     if (p.meal !== "dejeuner" && NOT_A_MEAL.test(r.name)) continue; // dessert : refusé
+    if (p.meal === "dejeuner" && breakfastKind(r) === "incompatible") continue;
+    if (p.traditional && (breakfastKind(r) !== "traditional" || hasMeat(r.ingredients))) continue;
     if (seen.has(canon(r.name))) continue; // doublon
     if (r.ingredients.length < 5 || r.steps.length < 4) continue; // recette trop sommaire
     seen.add(canon(r.name));
     await saveRecipe(env, r, p.cuisine, p.meal);
   }
   // Le reste du lot est remis en file
-  if (job.count > p.count) await enqueue(env, "gen_recipes", { cuisine: job.cuisine, meal: job.meal, count: job.count - p.count });
+  if (job.count > p.count) await enqueue(env, "gen_recipes", { ...job, count: job.count - p.count });
 }
 
 /** Enregistre une recette, ajoute ses nouveaux ingrédients et met sa photo en file. */

@@ -7,7 +7,7 @@ import {
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Platform, Pressable, Switch, Text, TextInput, useWindowDimensions, View, type ViewStyle } from "react-native";
 import {
-  ALCOHOLS, BUDGET_SAFETY, CUISINES, DIETS, EXTRAS, LIMITS, MEALS, STORES, STYLES,
+  BREAKFASTS, ALCOHOLS, BUDGET_SAFETY, CUISINES, DIETS, EXTRAS, LIMITS, MEALS, STORES, STYLES,
   type CuisineId, type DietId, type Habits, type MacroTarget, type MealId, type PlanRequest, type StoreId, type StyleId,
 } from "../../../../shared/options";
 import { CaloriesStep, EMPTY_PROFILE, HabitsStep, MacrosStep, macrosValid, type CalcProfile } from "./MacroSteps";
@@ -21,7 +21,7 @@ import { AdSlot } from "./AdSlot";
 
 type Icon = ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
 // Rien n'est choisi d'avance : c'est l'utilisateur qui répond à chaque question.
-const DEFAULT: PlanRequest = { store: "" as StoreId, stores: [], specialsOnly: false, meals: [], weeks: 0, people: 0, cuisines: [], styles: [], diets: [], budget: 0, onlyStore: false };
+const DEFAULT: PlanRequest = { breakfast: "traditional", store: "" as StoreId, stores: [], specialsOnly: false, meals: [], weeks: 0, people: 0, cuisines: [], styles: [], diets: [], budget: 0, onlyStore: false };
 const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 const TONES = ["#2B44FF", "#FF5FA2", "#FFE14D"];
 const MEAL_INFO: Record<MealId, { icon: Icon; hint: string }> = {
@@ -42,13 +42,13 @@ const dishes = (id: string) => {
 
 // « Genre » (gourmand, santé, macros…) vient juste après les épiceries : avec la diète par macros,
 // le menu est pour 1 personne avec déjeuner, dîner et souper, donc pas de questions Repas ni Personnes.
-const BASE_STEPS = ["store", "styles", "meals", "weeks", "people", "cuisines", "diets", "budget", "recap"] as const;
+const BASE_STEPS = ["store", "styles", "meals", "breakfast", "weeks", "people", "cuisines", "diets", "budget", "recap"] as const;
 const MACRO_STEPS = ["habits", "calories", "macros"] as const; // diète par macros, juste après « Genre »
 type Step = (typeof BASE_STEPS)[number] | (typeof MACRO_STEPS)[number];
 const stepsFor = (macroOn: boolean): Step[] =>
-  macroOn ? ["store", "styles", ...MACRO_STEPS, "weeks", "cuisines", "diets", "budget", "recap"] : [...BASE_STEPS];
+  macroOn ? ["store", "styles", ...MACRO_STEPS, "breakfast", "weeks", "cuisines", "diets", "budget", "recap"] : [...BASE_STEPS];
 const LABEL: Record<Step, string> = {
-  store: "Épicerie", meals: "Repas", weeks: "Durée", people: "Personnes", cuisines: "Cuisines", styles: "Genre",
+  breakfast: "Déjeuners", store: "Épicerie", meals: "Repas", weeks: "Durée", people: "Personnes", cuisines: "Cuisines", styles: "Genre",
   habits: "Habitudes", calories: "Calories", macros: "Macros", diets: "Restrictions", budget: "Budget", recap: "Récapitulatif",
 };
 const EMPTY_MACROS: MacroTarget = { kcal: 0, protein: 30, carbs: 40, fat: 30 };
@@ -67,7 +67,7 @@ export function Wizard() {
   const [habits, setHabits] = useState<Habits>({ alcohol: [], extras: [] });
   const [macros, setMacros] = useState<MacroTarget>(EMPTY_MACROS);
   const [profile, setProfile] = useState<CalcProfile>(EMPTY_PROFILE);
-  const STEPS = stepsFor(macroOn);
+  const STEPS = stepsFor(macroOn).filter(step => step !== "breakfast" || form.meals.includes("dejeuner"));
   const ALL_MEALS = MEALS.map((m) => m.id as MealId);
   const toggleMacro = (on: boolean) => {
     setMacroOn(on);
@@ -75,13 +75,14 @@ export function Wizard() {
     if (on) setForm((f) => ({ ...f, people: 1, meals: ALL_MEALS })); // diète par macros : 1 personne, déjeuner, dîner et souper
   };
   const [error, setError] = useState<{ message: string; minBudget?: number } | null>(null);
+  const [minError, setMinError] = useState("");
   const [mins, setMins] = useState<{ min: number; full: number } | null>(null);
   const top = useRef<any>(null);
   const step = STEPS[i];
 
   const set = <K extends keyof PlanRequest>(k: K, v: PlanRequest[K]) => { setForm((f) => ({ ...f, [k]: v })); setError(null); };
   const valid: Record<Step, boolean> = {
-    store: (form.stores ?? []).length > 0, meals: form.meals.length > 0, weeks: form.weeks > 0, people: form.people > 0, cuisines: form.cuisines.length > 0,
+    breakfast: true, store: (form.stores ?? []).length > 0, meals: form.meals.length > 0, weeks: form.weeks > 0, people: form.people > 0, cuisines: form.cuisines.length > 0,
     styles: form.styles.length > 0 || macroOn, habits: true, calories: macros.kcal >= 1000 && macros.kcal <= 6000, macros: macrosValid(macros),
     diets: dietsChosen, budget: form.budget > 0 && !!mins && form.budget >= mins.min, recap: true,
   };
@@ -138,7 +139,8 @@ export function Wizard() {
     if (step !== "budget" && step !== "recap") return;
     const ctl = new AbortController();
     setMins(null);
-    const id = setTimeout(() => { requestMinimum(minRequest, ctl.signal).then((m) => { if (!ctl.signal.aborted) setMins(m); }); }, 250);
+    setMinError("");
+    const id = setTimeout(() => { requestMinimum(minRequest, ctl.signal, msg => { if (!ctl.signal.aborted) setMinError(msg); }).then((m) => { if (!ctl.signal.aborted) setMins(m); }); }, 250);
     return () => { clearTimeout(id); ctl.abort(); };
   }, [minKey, step === "budget" || step === "recap"]);
 
@@ -199,6 +201,18 @@ export function Wizard() {
                       </Tile>
                     );
                   })}
+                </Grid>
+              </Q>
+            )}
+
+            {step === "breakfast" && (
+              <Q title="Quel type de déjeuner préfères-tu ?" t={t}>
+                <Grid>
+                  {BREAKFASTS.map((b, k) => (
+                    <Tile key={b.id} radio selected={form.breakfast === b.id} onPress={() => pick("breakfast", b.id)} t={t} delay={k} height={170}>
+                      <TileBody icon={[Sunrise, CookingPot, Sparkles][k]} title={b.label} hint={b.hint} tone={k} on={form.breakfast === b.id} t={t} />
+                    </Tile>
+                  ))}
                 </Grid>
               </Q>
             )}
@@ -324,7 +338,7 @@ export function Wizard() {
             )}
 
             {step === "budget" && (
-              <BudgetStep form={form} set={set} mins={mins} macroOn={macroOn} budgetText={budgetText} setBudgetText={setBudgetText} mealsCount={mealsCount} t={t}
+              minError ? <Text accessibilityRole="alert" style={{ fontFamily: font.bold, color: t.ink }}>{minError}</Text> : <BudgetStep form={form} set={set} mins={mins} macroOn={macroOn} budgetText={budgetText} setBudgetText={setBudgetText} mealsCount={mealsCount} t={t}
                 extrasCost={macroOn ? extrasEstimate(habits, form.weeks) : 0} portionScale={macroOn && macros.kcal ? Math.min(1.6, Math.max(0.8, macros.kcal / 2000)) : 1} />
             )}
 
@@ -334,6 +348,7 @@ export function Wizard() {
                   {([
                     ["store", stores.length > 1 ? "Épiceries" : "Épicerie", `${storeLabel}${form.specialsOnly ? " · spéciaux de la semaine" : ""}`],
                     ["meals", "Repas", form.meals.map((m) => MEALS.find((x) => x.id === m)?.label).join(", ")],
+                    ["breakfast", "Déjeuners", BREAKFASTS.find(b => b.id === form.breakfast)?.label],
                     ["weeks", "Durée", `${form.weeks} semaine${form.weeks > 1 ? "s" : ""} · ${mealsCount} repas`],
                     ["people", "Personnes", String(form.people)],
                     ["cuisines", "Cuisines", form.cuisines.map((c) => CUISINES.find((x) => x.id === c)?.label).join(", ")],

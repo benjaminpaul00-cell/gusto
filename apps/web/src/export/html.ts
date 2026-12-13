@@ -38,7 +38,7 @@ export function buildPdfHtml(plan: Plan, opts: { list: boolean; recipes: boolean
   };
 
   if (opts.recipes) {
-    const menu = plan.weeks.map((w) => `${plan.weeks.length > 1 ? `<h3>Semaine ${w.week}</h3>` : ""}<table class="menu">${w.days.map((d) => `<tr><td class="day">${DAYS[d.day - 1]}</td><td>${d.meals.map((m) => `<span class="meal">${MEALS.find((x) => x.id === m.meal)?.label}</span> ${esc(plan.recipes[m.recipeId].name)}`).join("<br>")}</td></tr>`).join("")}</table>`).join("");
+    const menu = plan.weeks.map((w) => `${plan.weeks.length > 1 ? `<h3>Semaine ${w.week}</h3>` : ""}<table class="menu">${w.days.map((d) => `<tr><td class="day">${DAYS[d.day - 1]}</td><td>${d.meals.map((m) => `<span class="meal">${MEALS.find((x) => x.id === m.meal)?.label}</span> ${esc(plan.recipes[m.recipeId].name) + (plan.recipes[m.recipeId].portion ? " ×" + plan.recipes[m.recipeId].portion : "")}`).join("<br>")}</td></tr>`).join("")}</table>`).join("");
     parts.push(`<section class="block"><h2>Le menu</h2>${menu}</section>`);
   }
 
@@ -69,8 +69,8 @@ export function buildPdfHtml(plan: Plan, opts: { list: boolean; recipes: boolean
       parts.push(`<article>
         ${r.image ? `<img src="${esc(r.image)}" alt="">` : ""}
         <p class="eyebrow">${esc(MEALS.find((m) => m.id === r.meal)?.label ?? "")}</p>
-        <h2>${esc(r.name)}</h2>
-        <p class="sub">${r.servings} portions · ${Math.round(r.kcal)} kcal et ${Math.round(r.protein)} g de protéines par portion · ${money(r.costPerPortion)} par portion</p>
+        <h2>${esc(r.name)}${r.portion ? " ×" + r.portion : ""}</h2>
+        <p class="sub">${r.servings} portions · ${Math.round(r.kcal * (r.portion ?? 1))} kcal et ${Math.round(r.protein * (r.portion ?? 1))} g de protéines par portion · ${money(r.costPerPortion)} par portion</p>
         <div class="cols">
           <div><h3>Ingrédients</h3><ul>${r.ingredients.map((i) => `<li>${esc(i.display)}</li>`).join("")}</ul></div>
           <div><h3>Préparation</h3><ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>

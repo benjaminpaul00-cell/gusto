@@ -123,7 +123,22 @@ export interface Habits {
 
 export type Unit = "g" | "ml" | "unite";
 
+export const BREAKFASTS = [
+  { id: "traditional", label: "Traditionnels", hint: "Œufs, gruaux, smoothies, yogourts, rôties…" },
+  { id: "international", label: "Internationaux", hint: "Déjeuners typiques des cultures choisies" },
+  { id: "mixed", label: "Variés", hint: "Un mélange des deux" },
+] as const;
+
+export interface PlanEdit {
+  meal: MealId;
+  week?: number; // absent pour toutes les semaines
+  day?: number;
+  pantryOwned: boolean;
+  slots: { week: number; day: number; meal: MealId; recipeId: string; portion?: number }[];
+}
+
 export interface PlanRequest {
+  breakfast?: (typeof BREAKFASTS)[number]["id"];
   store: StoreId; // première épicerie choisie (affichage, compatibilité)
   stores?: StoreId[]; // toutes les épiceries choisies ; chaque article est acheté là où il coûte le moins
   specialsOnly?: boolean; // menu bâti avec les produits en spécial cette semaine

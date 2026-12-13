@@ -1,4 +1,4 @@
-// Viande, volaille, poisson et fruits de mer : chaque repas doit en contenir (sauf menu végétarien).
+// Viande, volaille, poisson et fruits de mer : chaque dîner et souper doit en contenir (sauf menu végétarien).
 // Les œufs ne comptent pas ; un bouillon, une sauce ou un assaisonnement (bouillon de poulet, sauce de poisson) non plus.
 
 import { normalize } from "./epiceries";
