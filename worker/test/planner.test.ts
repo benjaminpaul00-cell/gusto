@@ -408,3 +408,38 @@ import { BREAKFAST_CATEGORIES, type BreakfastCategory } from "../../shared/optio
   assert.equal(replacementOptions({ ...request, budget: 1 }, expanded, noImage, { ...edit, category: "eggs" }).ok, false);
   console.log("✔ neuf catégories, six choix distincts chacune, budget et 41 autres repas conservés, banque limitée");
 }
+
+{
+  const expanded = { ...bank, recipes: [...bank.recipes, ...classics] };
+  const edit = { ...editOf(menu, "dejeuner", 1, 1), category: "smoothie" as const };
+  for (const style of ["gourmand", "proteine"] as const) {
+    const result = replacementOptions({ ...request, styles: [style] }, expanded, noImage, edit);
+    assert.ok(result.ok);
+    assert.equal(result.options.length, 6);
+    for (const o of result.options) {
+      assert.ok(o.plan.recipes[o.recipeId].styles.includes(style));
+      assert.deepEqual(slotsOf(o.plan).slice(1), edit.slots.slice(1));
+      assert.ok(o.plan.total <= request.budget);
+    }
+  }
+  const strict: PlanRequest = { ...request, styles: ["gourmand"] };
+  const saved = success(planMenu({ ...strict, meals: ["dejeuner"], diets: ["sans_lactose", "sans_gluten"] }, expanded, noImage));
+  const target = { ...editOf(saved, "dejeuner", 1, 1), category: "smoothie" as const };
+  const safe = replacementOptions(saved.request, expanded, noImage, target);
+  assert.ok(safe.ok && safe.options.length === 6);
+  for (const o of safe.options) {
+    assert.ok(saved.request.diets.every(d => classics.find(r => r.id === o.recipeId)!.diets.includes(d)));
+  }
+  console.log("✔ six smoothies gourmands, protéinés ou sans lactose et sans gluten selon le profil");
+  const pancakes = { ...edit, category: "crepes" as const };
+  const blocked = replacementOptions(strict, expanded, noImage, pancakes);
+  assert.ok(!blocked.ok && blocked.canTryOtherStyles && blocked.message.includes("Gourmand"));
+  const retry = replacementOptions(strict, expanded, noImage, { ...pancakes, otherStyles: true });
+  assert.ok(retry.ok && retry.options.length === 6);
+  assert.deepEqual(retry.options[0].plan.request.styles, strict.styles);
+  const restricted = replacementOptions(saved.request, expanded, noImage, { ...target, category: "crepes", otherStyles: true });
+  assert.ok(!restricted.ok && restricted.message.includes("Sans gluten") && !restricted.canTryOtherStyles);
+  const expensive = replacementOptions({ ...strict, budget: 1 }, expanded, noImage, { ...pancakes, otherStyles: true });
+  assert.ok(!expensive.ok && expensive.reason === "budget" && expensive.message.includes("de plus"));
+  console.log("✔ autres genres sur demande seulement, restrictions et budget préservés, refus expliqués");
+}
