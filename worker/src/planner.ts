@@ -520,6 +520,12 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   const family = (r: Resolved) => families.get(r.recipe.id) ?? dish(r);
   const periodFamilies = new Map<string, number>();
   let lastFamily = "";
+  // Même avec des familles distinctes, éviter la même garniture deux matins de suite.
+  const fruits = new Map((pools.get("dejeuner") ?? []).map(({ recipe }) =>
+    [recipe.id, recipe.ingredients.map(i => normalize(i.name).match(/^(banane|pomme|poire|fraise|mangue|bleuet|framboise|peche)s?$/)?.[1])
+      .filter((f): f is string => !!f)]));
+  let lastFruits: string[] = [];
+  const repeatedFruit = (r: Resolved) => Number(fruits.get(r.recipe.id)?.some(f => lastFruits.includes(f)) ?? false);
   for (let w = 1; w <= req.weeks; w++) {
     for (const meal of req.meals) {
       const pool = pools.get(meal) ?? [];
@@ -606,9 +612,12 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         const pick =
           leastUsed(meatless).sort((a, b) => frequency(a) - frequency(b)
             || Number(family(a) === lastFamily) - Number(family(b) === lastFamily)
-            || (periodFamilies.get(family(a)) ?? 0) - (periodFamilies.get(family(b)) ?? 0)).find(fits) ?? leastUsed(list).find(fits) ?? leastUsed(choices).find(fits) ?? leastUsed(choices).find((r) => dish(r) !== prev) ?? list[0];
+            || (periodFamilies.get(family(a)) ?? 0) - (periodFamilies.get(family(b)) ?? 0)
+            || repeatedFruit(a) - repeatedFruit(b)).find(fits)
+          ?? leastUsed(list).find(fits) ?? leastUsed(choices).find(fits) ?? leastUsed(choices).find((r) => dish(r) !== prev) ?? list[0];
         if (traditional) {
           lastFamily = family(pick);
+          lastFruits = fruits.get(pick.recipe.id) ?? [];
           familyCount.set(lastFamily, frequency(pick) + 1);
           periodFamilies.set(lastFamily, (periodFamilies.get(lastFamily) ?? 0) + 1);
         }
