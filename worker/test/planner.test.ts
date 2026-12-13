@@ -186,8 +186,10 @@ import { breakfastKind } from "../src/breakfast";
 
 type Menu = Extract<PlanResponse, { ok: true }>;
 const noImage = () => null;
+const bases = ["avoine", "œuf", "banane", "pain"];
+for (const ingredient of bases) addProduct(ingredient, 4, 1000, "g", "Déjeuner");
 const breakfastRecipes = ["Gruau aux fruits", "Omelette", "Smoothie", "Rôties", "Soup joumou", "Akasan"].map((name, i): PlannerRecipe => ({
-  ...R(name, i < 4 ? "quebecoise" : "haitienne", [{ name: "riz", unit: "g", qty: i === 0 ? 800 : 100 }]),
+  ...R(name, i < 4 ? "quebecoise" : "haitienne", [{ name: bases[i] ?? "riz", unit: "g", qty: i === 0 ? 800 : 100 }]),
   meal: "dejeuner", meat: false, diets: ["vegetarien", "sans_gluten"],
 }));
 const lunchRecipes = recipes.slice(0, 3).map((r): PlannerRecipe => ({ ...r, meal: "diner", id: "midi-" + r.id, name: "midi-" + r.name }));
@@ -204,14 +206,37 @@ function editOf(p: Menu, meal: MealId, week?: number, day?: number): PlanEdit {
   return { meal, week, day, pantryOwned: false, slots: slotsOf(p) };
 }
 for (const name of ["Gruau au poulet", "Smoothie", "Pouding de chia", "Yogourt avec granola"]) {
-  assert.equal(breakfastKind({ name, ingredients: [{ name: "poulet" }] }), "incompatible");
+  assert.equal(breakfastKind({ cuisine: "quebecoise", name, ingredients: [{ name: "poulet" }] }), "incompatible");
 }
 for (const name of ["Crêpes chinoises aux légumes", "Œufs à la libanaise", "Riz aux œufs", "Omelette marocaine"]) {
-  assert.equal(breakfastKind({ name, ingredients: [] }), "international");
+  assert.equal(breakfastKind({ cuisine: "quebecoise", name, ingredients: [] }), "international");
 }
 for (const name of ["Œufs au jambon", "Omelette au bacon"]) {
-  assert.equal(breakfastKind({ name, ingredients: [{ name: "bacon" }] }), "traditional");
+  assert.equal(breakfastKind({ cuisine: "quebecoise", name, ingredients: [{ name: "œufs" }, { name: "bacon" }] }), "traditional");
 }
+// Faux positifs reproduits à partir de menus de production.
+for (const [name, cuisine, ...ingredients] of [
+  ["Msemen au œuf épicé", "marocaine", "œuf", "farine"],
+  ["Tortillas aux œufs et haricots noirs", "mexicaine", "œuf", "haricot noir"],
+  ["Œufs brouillés crémeux au yaourt grec et fenouil", "grecque", "œuf", "yaourt grec", "fenouil"],
+  ["Omelette grecque", "grecque", "œufs", "fromage feta"],
+  ["Pain doré sauté au cumin et miel", "libanaise", "pain blanc", "cumin moulu", "miel"],
+  ["Crêpe de patate douce et fromage", "colombienne", "farine", "patate douce"],
+  ["Omelette", "quebecoise", "œufs", "curry"],
+  ["Gruau aux fruits", "grecque", "avoine", "pomme", "sauce soja"],
+]) {
+  assert.equal(breakfastKind({ cuisine, name, ingredients: ingredients.map(name => ({ name })) }), "international", name);
+}
+for (const [name, cuisine, ...ingredients] of [
+  ["Bols du matin aux flocons d'avoine", "quebecoise", "flocons d'avoine", "bananes"],
+  ["Yogourt grec aux noix et miel", "grecque", "yogourt grec", "poire", "noix", "miel"],
+  ["Bol de gruau aux fruits et aux noix", "portugaise", "gruau", "banane", "fraises", "lait", "noix"],
+  ["Omelette au jambon et cheddar", "quebecoise", "œufs", "jambon", "cheddar"],
+  ["Pain doré à l’érable", "quebecoise", "pain blanc", "œuf", "sirop d’érable"],
+]) {
+  assert.equal(breakfastKind({ cuisine, name, ingredients: ingredients.map(name => ({ name })) }), "traditional", name);
+}
+console.log("✔ spécialités régionales exclues, classiques québécois et bols simples conservés");
 const menu = success(planMenu(request, bank, noImage));
 for (const breakfast of [undefined, "traditional", "international", "mixed"] as const) {
   const p = success(planMenu({ ...request, breakfast, meals: ["dejeuner"], diets: breakfast ? ["vegetarien"] : [] }, bank, noImage));
