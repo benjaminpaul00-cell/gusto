@@ -54,11 +54,11 @@ function Menu() {
   const additions = useAdditions();
   const [allWeeks, setAllWeeks] = useState(false);
   const [busy, setBusy] = useState("");
-  const [picker, setPicker] = useState<{ meal: MealId; day: number; current: RecipeView; category?: BreakfastCategory | "all"; error?: string; options: Choice[] } | null>(null);
+  const [picker, setPicker] = useState<{ meal: MealId; day: number; current: RecipeView; category?: BreakfastCategory | "all"; error?: string; retryCategory?: BreakfastCategory; options: Choice[] } | null>(null);
   const [feedback, setFeedback] = useState<{ key: string; text: string }>({ key: "", text: "" });
   const editing = useRef(false);
 
-  async function change(meal: MealId, day?: number, choice?: Choice, category?: BreakfastCategory | "all") {
+  async function change(meal: MealId, day?: number, choice?: Choice, category?: BreakfastCategory | "all", otherStyles = false) {
     if (!plan || editing.current) return;
     editing.current = true;
     const key = day ? `${week}/${day}/${meal}` : meal;
@@ -67,7 +67,7 @@ function Menu() {
     try {
       const edit: PlanEdit = {
         meal, week: day || !allWeeks ? week : undefined, day,
-        category: category === "all" ? undefined : category,
+        category: category === "all" ? undefined : category, otherStyles,
         recent: day ? plan.replacementHistory?.[key] : undefined,
         pantryOwned: plan.weeks[0].pantryIncluded === false,
         slots: plan.weeks.flatMap(w => w.days.flatMap(d => d.meals.map(m => ({
@@ -84,7 +84,8 @@ function Menu() {
         }
         const response = await requestAlternatives(plan.request, edit);
         if (!response.ok) {
-          if (category) setPicker({ ...selection, options: [], error: response.message });
+          if (category) setPicker({ ...selection, options: [], error: response.message,
+            retryCategory: response.canTryOtherStyles && category !== "all" ? category : undefined });
           else setFeedback({ key, text: response.message });
         } else setPicker({ ...selection, category, options: response.options });
         return;
@@ -301,6 +302,10 @@ function Menu() {
                     <Text accessibilityRole={picker.error ? "alert" : undefined} style={s.note}>
                       {busy ? "Recherche des recettes compatibles…" : picker.error || `Jusqu’à ${BREAKFAST_CHOICES} recettes selon tes préférences et ton budget.`}
                     </Text>
+                    {picker.retryCategory && (
+                      <Button full size="sm" variant="accent" disabled={!!busy} label="Voir les autres genres"
+                        onPress={() => change(picker.meal, picker.day, undefined, picker.retryCategory, true)} />
+                    )}
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(3) }}>
                       {(Object.keys(BREAKFAST_CATEGORIES) as BreakfastCategory[]).map(id => (
                         <Pressable key={id} accessibilityRole="button" disabled={!!busy}

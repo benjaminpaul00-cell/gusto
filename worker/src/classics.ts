@@ -8,6 +8,7 @@ import { STYLE_RULES } from "../../shared/options";
 // Références moyennes : lait 2 %, yogourt grec nature sans gras, beurre salé.
 const foods = {
   "œuf": [171287, 143.0, 12.56, 0.72, 9.51],
+  "lait de coco": [170173, 197, 2.02, 2.81, 21.33], // en conserve
   "lait": [171267, 50.0, 3.3, 4.8, 1.98],
   "beurre": [173410, 717.0, 0.85, 0.06, 81.11],
   "pain blanc": [174924, 266.0, 8.85, 49.42, 3.33],
@@ -40,7 +41,7 @@ export const classics: PlannerRecipe[] = [];
 
 // Quantités par personne en grammes, sauf les gros œufs (50 g chacun,
 // table food_portion, FDC 171287). Les prix viennent du panier habituel.
-function add(id: string, name: string, amounts: Amounts, steps: string[]) {
+function add(id: string, name: string, amounts: Amounts, steps: string[], gourmand = false) {
   const ingredients: RecipeIngredient[] = [];
   const totals = [0, 0, 0, 0];
   for (const food of Object.keys(amounts) as Food[]) {
@@ -51,6 +52,7 @@ function add(id: string, name: string, amounts: Amounts, steps: string[]) {
   }
   const [kcal, protein, carbs, fat] = totals.map(Math.round);
   const styles: StyleId[] = ["normal"];
+  if (gourmand) styles.push("gourmand");
   if (protein >= STYLE_RULES.proteineMinProteinG) styles.push("proteine");
   if (kcal < STYLE_RULES.legerMaxKcal) styles.push("leger");
   const diets: DietId[] = ["vegetarien"];
@@ -133,4 +135,29 @@ for (const [id, flavor, filling] of omelettes) {
     "Verser les œufs battus et réduire le feu. Soulever délicatement les bords pour laisser passer les œufs encore liquides.",
     (cheese ? "Ajouter le cheddar. " : "") + "Couvrir et cuire jusqu’à ce que les œufs soient complètement pris au centre. Replier et servir.",
   ]);
+}
+
+// Plusieurs bases pour ne pas imposer trois emballages (lait, yogourt et
+// avoine) à chaque remplacement. Chaque variante a son propre bilan.
+const blends: [string, string, Amounts, string][] = [
+  ["banane", "à la banane caramélisée", { banane: 160, "sirop d'érable": 10 }, "Peler et trancher la banane. La faire dorer 3 minutes avec le sirop à feu moyen dans une poêle antiadhésive. Laisser refroidir."],
+  ["tarte", "façon tarte aux pommes", { pomme: 160, cannelle: 1, "sirop d'érable": 12 }, "Évider et râper la pomme. La faire compoter à couvert 6 minutes avec la cannelle et le sirop. Laisser refroidir."],
+  ["duo", "aux bananes et aux fraises givrées", { banane: 120, fraises: 100 }, "Laver et équeuter les fraises. Les congeler en quartiers pendant 2 heures. Peler et couper la banane."],
+  ["mangue", "à la mangue et au miel", { mangue: 170, miel: 12 }, "Retirer la peau et le noyau de la mangue. Couper en cubes, ajouter le miel et réfrigérer."],
+  ["poire", "aux poires rôties à l’érable", { poire: 170, "sirop d'érable": 12 }, "Évider la poire, la couper en dés et l’enrober de sirop. Rôtir 15 minutes à 190 °C et laisser refroidir."],
+  ["pomme-banane", "à la pomme et à la banane glacée", { pomme: 100, banane: 110 }, "Peler et trancher la banane, puis la congeler pendant 2 heures. Évider et râper la pomme."],
+  ["banane-poire", "à la poire, banane et cannelle", { poire: 100, banane: 110, cannelle: 1 }, "Évider la poire et peler la banane. Couper les fruits en dés et les mélanger à la cannelle."],
+  ["glace", "à la banane givrée", { banane: 180 }, "Peler la banane et la couper en rondelles. Les congeler à plat au moins 2 heures."],
+];
+for (const [id, flavor, fruit, prep] of blends) {
+  const finish = "Mixer à haute vitesse pendant 45 à 60 secondes jusqu’à consistance mousseuse. Servir aussitôt.";
+  add("frappe-" + id, "Smoothie au lait " + flavor, { lait: 300, ...fruit }, [
+    prep, "Verser le lait froid dans le mélangeur et ajouter les fruits préparés.", finish,
+  ], true);
+  add("proteine-" + id, "Smoothie protéiné " + flavor, { "yogourt grec": 300, ...fruit }, [
+    prep, "Verser le yogourt grec nature dans le mélangeur et ajouter les fruits. Délayer avec un peu d’eau froide au besoin.", finish,
+  ], true);
+  add("coco-" + id, "Smoothie au lait de coco " + flavor, { "lait de coco": 110, ...fruit }, [
+    prep, "Remuer le lait de coco en conserve. Le verser dans le mélangeur avec les fruits et un peu d’eau froide.", finish,
+  ], true);
 }

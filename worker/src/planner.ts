@@ -9,7 +9,7 @@ import { hasMeat } from "./meat";
 import { MEAL_SHARE as MEAL_SHARE_OF } from "../../shared/options";
 import {
   BREAKFAST_CATEGORIES, BREAKFAST_CHOICES, BUDGET_SAFETY,
-  STYLES,
+  DIETS, STYLES,
   type DietId,
   type HomemadeRecipe,
   type ListItem,
@@ -422,7 +422,30 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   for (const meal of req.meals) {
     // Cuisines choisies d'abord ; sinon (recettes pas encore prêtes) d'autres cuisines, puis d'autres genres de repas.
     if (edit && edit.meal !== meal) continue;
-    let pool = eligible(meal, req.cuisines, true);
+    const selected = meal === "dejeuner" && edit?.day && edit.category;
+    const tryOthers = selected && edit?.otherStyles === true && !!tried;
+    let pool = eligible(meal, req.cuisines, !tryOthers);
+    if (selected && !pool.length) {
+      const label = BREAKFAST_CATEGORIES[selected];
+      const candidates = data.recipes.filter(r => r.meal === meal && matchesCategory(r, selected));
+      const matching = candidates.filter(r => {
+        const kind = kinds.get(r.id);
+        return kind !== "incompatible" && (breakfast === "mixed" || kind === breakfast)
+          && (kind !== "international" || (req.cuisines as string[]).includes(r.cuisine));
+      });
+      const safe = matching.filter(r => (req.diets ?? []).every(d => r.diets.includes(d)));
+      const blocked = (message: string) => ({ ...unavailable, message: `${label} · ${message} Ton menu est conservé.` });
+      if (!matching.length) return blocked("Aucune recette disponible pour ce type de déjeuner et les cuisines choisies.");
+      if (!safe.length) {
+        const diets = DIETS.filter(d => req.diets.includes(d.id)).map(d => d.label).join(", ");
+        return blocked(`Aucune recette ne respecte toutes tes restrictions (${diets}).`);
+      }
+      if (!tryOthers && eligible(meal, req.cuisines, false).length) {
+        const labels = STYLES.filter(x => styles.includes(x.id)).map(x => x.label).join(", ");
+        return { ...blocked(`Aucune recette disponible pour le genre choisi (${labels}).`), canTryOtherStyles: true };
+      }
+      return blocked("Impossible de trouver tous les ingrédients avec les épiceries et les prix disponibles.");
+    }
     if (edit && !pool.length) return unavailable;
     if (!pool.length) {
       pool = eligible(meal, null, true);
@@ -654,7 +677,7 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
       const dollars = (n: number) => n.toFixed(2).replace(".", ",") + " $";
       return { ok: false, reason: "budget", canUseReserve, message: canUseReserve
         ? `La marge de sécurité de 5 % limite le panier à ${dollars(normalTarget)}. Un remplacement est possible dans ton budget de ${dollars(req.budget)} en utilisant cette marge.`
-        : `Aucune autre recette trouvée dans ton budget de ${dollars(req.budget)}. Ton menu est conservé.` };
+        : `Le panier le moins cher trouvé pour ce remplacement coûte ${dollars(bestTotal)}, soit ${dollars(bestTotal - req.budget)} de plus que ton budget. Ton menu est conservé.` };
     }
   }
   if (tried) tried.add(dish(slots.find(s => !s.lockedId)!.r));

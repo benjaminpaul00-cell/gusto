@@ -138,6 +138,7 @@ export const BREAKFAST_CHOICES = 6;
 
 export interface PlanEdit {
   category?: BreakfastCategory;
+  otherStyles?: boolean; // sur demande, pour ce déjeuner uniquement
   recent?: string[]; // recettes déjà écartées pour ce repas, de la plus ancienne à la plus récente
   useReserve?: boolean; // seulement sur choix explicite pour un remplacement individuel
   meal: MealId;
@@ -256,6 +257,7 @@ export type PlanResponse =
       message: string;
       minBudget?: number;
       canUseReserve?: boolean;
+      canTryOtherStyles?: boolean;
     };
 
 export type AlternativesResponse =
