@@ -514,6 +514,12 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   const slots: Slot[] = [];
   const useCount = new Map<string, number>(); // par nom de plat
   const dish = (r: Resolved) => normalize(r.recipe.name);
+  // Une garniture différente ne change pas la famille du déjeuner.
+  const families = new Map((pools.get("dejeuner") ?? []).map(({ recipe }) =>
+    [recipe.id, kinds.get(recipe.id) === "traditional" ? breakfastFamily(recipe.name) : undefined]));
+  const family = (r: Resolved) => families.get(r.recipe.id) ?? dish(r);
+  const periodFamilies = new Map<string, number>();
+  let lastFamily = "";
   for (let w = 1; w <= req.weeks; w++) {
     for (const meal of req.meals) {
       const pool = pools.get(meal) ?? [];
@@ -529,7 +535,6 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
       const chosen = all.filter((c) => (req.cuisines as readonly string[]).includes(c));
       const cuisines = chosen.length ? chosen : all;
       const familyCount = new Map<string, number>();
-      const family = (r: Resolved) => breakfastFamily(r.recipe.name) ?? "";
       const frequency = (r: Resolved) => familyCount.get(family(r)) ?? 0;
       let prev: string | null = null;
       const weekCount = new Map<string, number>();
@@ -599,8 +604,14 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         const traditional = meal === "dejeuner" && (mixed ? kind : breakfast) === "traditional";
         const meatless = traditional ? choices.filter(r => !(r.recipe.meat ?? hasMeat(r.recipe.ingredients))) : [];
         const pick =
-          leastUsed(meatless).sort((a, b) => frequency(a) - frequency(b)).find(fits) ?? leastUsed(list).find(fits) ?? leastUsed(choices).find(fits) ?? leastUsed(choices).find((r) => dish(r) !== prev) ?? list[0];
-        if (traditional) familyCount.set(family(pick), frequency(pick) + 1);
+          leastUsed(meatless).sort((a, b) => frequency(a) - frequency(b)
+            || Number(family(a) === lastFamily) - Number(family(b) === lastFamily)
+            || (periodFamilies.get(family(a)) ?? 0) - (periodFamilies.get(family(b)) ?? 0)).find(fits) ?? leastUsed(list).find(fits) ?? leastUsed(choices).find(fits) ?? leastUsed(choices).find((r) => dish(r) !== prev) ?? list[0];
+        if (traditional) {
+          lastFamily = family(pick);
+          familyCount.set(lastFamily, frequency(pick) + 1);
+          periodFamilies.set(lastFamily, (periodFamilies.get(lastFamily) ?? 0) + 1);
+        }
         useCount.set(dish(pick), (useCount.get(dish(pick)) ?? 0) + 1);
         weekCount.set(dish(pick), inWeek(pick) + 1);
         prev = dish(pick);
@@ -682,7 +693,7 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   }
   if (tried) tried.add(dish(slots.find(s => !s.lockedId)!.r));
   // maxPerWeek = nombre maximal de fois le même plat dans une semaine
-  const reduce = (maxPerWeek: number) => {
+  const reduce = (maxPerWeek: number, familyLimit = maxPerWeek) => {
     for (let round = 0; round < 12 && total > goalT; round++) {
       const weekCount = new Map<string, number>();
       const periodCount = new Map<string, number>();
@@ -707,12 +718,19 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
         // Cuisines choisies d'abord, puis même cuisine que le plat remplacé, puis plats peu servis
         const chosenFirst = (r: Resolved) => ((req.cuisines as readonly string[]).includes(r.recipe.cuisine) ? 0 : 4);
         const rank = (r: Resolved) => chosenFirst(r) + (r.recipe.cuisine === s.r.recipe.cuisine ? 0 : 1) + (inPeriod(r) === 0 ? 0 : inWeek(r) < 2 ? 1 : 2);
+        const mornings = new Map<string, number>();
+        if (families.get(s.r.recipe.id)) {
+          for (const o of slots) if (o !== s && o.meal === "dejeuner" && o.week === s.week)
+            mornings.set(family(o.r), (mornings.get(family(o.r)) ?? 0) + 1);
+        }
         let best: Resolved | null = null;
         let bestKey = Infinity;
         for (const r of s.candidates!) {
           const rc = ac(r, s.week);
           if (rc >= c - 0.01 || inWeek(r) >= cap) continue;
-          const key = rank(r) * 1e6 + rc + fitCost(r); // diète par macros : l'écart à la cible compte comme un coût
+          const repeats = mornings.size ? mornings.get(family(r)) ?? 0 : 0;
+          if (repeats >= familyLimit && family(r) !== family(s.r)) continue;
+          const key = repeats * 1e7 + rank(r) * 1e6 + rc + fitCost(r); // diète par macros : l'écart à la cible compte comme un coût
           if (key < bestKey) { bestKey = key; best = r; }
         }
         if (!best) continue;
@@ -732,7 +750,9 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
   };
   // Ordre des ajustements : la variété passe avant tout le reste.
   if (pantryOwned) notices.push("Ton garde-manger est déjà à la maison. Ces articles sont exclus du total.");
-  reduce(2);
+  // Économiser d’abord en gardant des familles différentes chaque matin.
+  reduce(2, 1);
+  if (total > goalT) reduce(2);
   if (total > goalT && !edit) {
     // 1. Le garde-manger (sel, huile, épices…) est supposé déjà à la maison : la variété est préservée
     pantryOwned = true;
@@ -762,13 +782,51 @@ export function planMenu(reqIn: PlanRequest, data: PlannerData, imageUrl: (r: Pl
     };
   }
 
+  // Les prix à la portion ignorent les restes des emballages. Essayer de
+  // rétablir une famille absente en vérifiant le panier complet à chaque essai.
+  if (!edit?.day && total <= goalT) {
+    const attempts = new Map<number, number>();
+    for (const s of slots) {
+      if (s.lockedId || s.meal !== "dejeuner" || kinds.get(s.r.recipe.id) !== "traditional") continue;
+      const others = slots.filter(o => o !== s && o.meal === s.meal && o.week === s.week);
+      const used = new Set(others.map(o => family(o.r)));
+      if (!used.has(family(s.r))) continue;
+      const original = s.r;
+      const cheapest = new Map<string, Resolved>();
+      for (const r of s.candidates!) {
+        if (used.has(family(r))) continue;
+        const current = cheapest.get(family(r));
+        if (!current || ac(r, s.week) + fitCost(r) < ac(current, s.week) + fitCost(current))
+          cheapest.set(family(r), r);
+      }
+      let best = original, bestCost = Infinity;
+      for (const r of cheapest.values()) {
+        // Limiter le travail du Worker sur les longs menus très serrés.
+        const count = attempts.get(s.week) ?? 0;
+        if (count >= 12) break;
+        attempts.set(s.week, count + 1);
+        s.r = r;
+        const cost = costPlan(slots, data, req.weeks, pantryOwned).total;
+        if (cost <= goalT && cost + fitCost(r) < bestCost) {
+          best = r;
+          bestCost = cost + fitCost(r);
+          total = cost;
+        }
+      }
+      s.r = best;
+    }
+  }
+
   // 4. Même coût, meilleur ordre : dans chaque semaine, on répartit les plats pour éviter deux jours de suite identiques
   for (let w = 1; w <= req.weeks; w++) {
     for (const meal of req.meals) {
       if (edit || (meal === "dejeuner" && breakfast === "mixed")) continue;
       const days = slots.filter((x) => x.week === w && x.meal === meal).sort((a, b) => a.day - b.day);
       const counts = new Map<string, Resolved[]>();
-      for (const x of days) counts.set(dish(x.r), [...(counts.get(dish(x.r)) ?? []), x.r]);
+      for (const x of days) {
+        const key = meal === "dejeuner" ? family(x.r) : dish(x.r);
+        counts.set(key, [...(counts.get(key) ?? []), x.r]);
+      }
       let prevDish: string | null = null;
       for (const x of days) {
         const options = [...counts.entries()].filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length);
