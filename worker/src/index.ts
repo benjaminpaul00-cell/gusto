@@ -3,7 +3,7 @@ import { checkRateLimit, enqueue, loadPlannerData, loadPlannerDataFor, type Env 
 import { getImage } from "./images";
 import { replenishBreakfasts, cleanup, enqueueDietTagging, enqueueMacroTagging, runJobs, savePrices, seed, type BookRecipe } from "./jobs";
 import type { StoreMatch } from "./epiceries";
-import { planMenu, planMenuChecked } from "./planner";
+import { planMenu, planMenuChecked, replacementOptions } from "./planner";
 import { getSection, importExternal, listSection, moderate, moderationPage, priceSection, rateSection, searchRecipe, submitRecipe, setSectionPhoto, underLimit } from "./section";
 import { lookupIngredientPrice } from "./ingredientPrice";
 import { findFreePhoto } from "./freePhoto";
@@ -58,19 +58,20 @@ function sanitize(body: any): PlanRequest {
   };
 }
 
-async function handlePlan(req: Request, env: Env, editing = false): Promise<Response> {
+async function handlePlan(req: Request, env: Env, mode: "plan" | "edit" | "alternatives" = "plan"): Promise<Response> {
   const ip = req.headers.get("CF-Connecting-IP") ?? "inconnu";
   if (!(await checkRateLimit(env, ip))) {
     return json(env, { ok: false, reason: "rate_limited", message: "Limite quotidienne atteinte. Réessayez demain." }, 429);
   }
   const body: any = await req.json().catch(() => null);
   const request = sanitize(body);
-  if ((editing && !body?.edit) || (body?.diets && (!Array.isArray(body.diets) || body.diets.some((d: any) => !request.diets.includes(d)))))
+  if ((mode !== "plan" && !body?.edit) || (body?.diets && (!Array.isArray(body.diets) || body.diets.some((d: any) => !request.diets.includes(d)))))
     return json(env, { ok: false, reason: "invalid", message: "Menu ou restrictions non reconnus." }, 400);
   const data = await loadPlannerDataFor(env, request.stores?.length ? request.stores : [request.store ?? "maxi"]);
   const base = env.PUBLIC_API_URL.replace(/\/$/, "");
   const image = (r: { image: string | null }) => r.image ? `${base}/img/${r.image}` : null;
-  const result = editing ? planMenu(request, data, image, body.edit) : planMenuChecked(request, data, image);
+  const result = mode === "alternatives" ? replacementOptions(request, data, image, body.edit)
+    : mode === "edit" ? planMenu(request, data, image, body.edit) : planMenuChecked(request, data, image);
   return json(env, result, result.ok ? 200 : result.reason === "invalid" ? 400 : 200);
 }
 
@@ -333,7 +334,8 @@ const app = {
     if (req.method === "OPTIONS") return new Response(null, { headers: cors(env) });
 
     try {
-      if (path === "/api/plan/edit" && req.method === "POST") return await handlePlan(req, env, true);
+      if (path === "/api/plan/edit" && req.method === "POST") return await handlePlan(req, env, "edit");
+      if (path === "/api/plan/alternatives" && req.method === "POST") return await handlePlan(req, env, "alternatives");
       if (path === "/api/plan" && req.method === "POST") return await handlePlan(req, env);
       if (path === "/api/plan/minimum" && req.method === "POST") return await handleMinimum(req, env);
       // Section Recettes

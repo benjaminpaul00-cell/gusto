@@ -1,6 +1,6 @@
 // Exécution : npm test (dans /worker)
 import assert from "node:assert/strict";
-import { planMenu, type PlannerData, type PlannerRecipe, type StoreProduct, type IngredientInfo } from "../src/planner";
+import { planMenu, replacementOptions, type PlannerData, type PlannerRecipe, type StoreProduct, type IngredientInfo } from "../src/planner";
 import type { PlanRequest } from "../../shared/options";
 
 const products = new Map<string, StoreProduct[]>();
@@ -340,4 +340,33 @@ console.log("✔ échec réseau signalé");
   const over = planMenu({ ...req, budget: 7.99 }, options, noImage, { ...edit, useReserve: true });
   assert.ok(!over.ok && over.reason === "budget" && !over.canUseReserve);
   console.log("✔ marge de sécurité sur choix explicite, refus dès un cent de dépassement");
+}
+
+{
+  const original = JSON.stringify(menu);
+  for (const meal of request.meals) {
+    const edit = editOf(menu, meal, 2, 3);
+    const choices = replacementOptions(request, bank, noImage, edit);
+    assert.ok(choices.ok && choices.options.length >= 2 && choices.options.length <= 4);
+    const names = new Set<string>();
+    for (const { plan, recipeId, usesReserve } of choices.options) {
+      const name = plan.recipes[recipeId].name;
+      assert.ok(!names.has(name));
+      names.add(name);
+      assert.ok(!usesReserve && plan.total <= plan.target);
+      const after = slotsOf(plan);
+      edit.slots.forEach((s, i) => {
+        if (s.week === 2 && s.day === 3 && s.meal === meal) {
+          assert.equal(after[i].recipeId, recipeId);
+          assert.notEqual(s.recipeId, recipeId);
+        } else assert.deepEqual(after[i], s);
+      });
+    }
+  }
+  assert.equal(JSON.stringify(menu), original);
+  assert.equal(replacementOptions(request, bank, noImage, editOf(menu, "souper")).ok, false);
+  assert.equal(replacementOptions(single.request, singleBank, noImage, editOf(single, "dejeuner", 1, 1)).ok, false);
+  const macros = replacementOptions(macroRequest, bank, noImage, editOf(macroMenu, "dejeuner", 1, 1));
+  assert.ok(macros.ok && macros.options.every(o => o.plan.nutrition && o.plan.total <= o.plan.target));
+  console.log("✔ choix distincts, aucun changement avant confirmation, 41 repas protégés et macros recalculées");
 }
